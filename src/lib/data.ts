@@ -196,9 +196,26 @@ export const useAtendimentosPeriodo = (inicio: string, fim: string) =>
 
 export type Despesa = Tables<"despesas">;
 
-export const useDespesas = (mes: string) =>
+/** Só data, status e valor dos atendimentos do mês: para comparar com o mês anterior. */
+export const useValoresDoMes = (mes: string, ativo = true) =>
+  useQuery({
+    queryKey: ["atendimentos", "valores", mes],
+    enabled: ativo,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("atendimentos")
+        .select("data, status, valor_bruto")
+        .gte("data", `${mes}-01`)
+        .lt("data", proximoMes(mes));
+      if (error) throw error;
+      return data;
+    },
+  });
+
+export const useDespesas = (mes: string, ativo = true) =>
   useQuery({
     queryKey: ["despesas", mes],
+    enabled: ativo,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("despesas")

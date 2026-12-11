@@ -22,10 +22,14 @@ import { PagamentosPicker } from "@/components/app/PagamentosPicker";
 import { PainelDoDia } from "@/components/app/PainelDoDia";
 import { RecorrenciaPicker } from "@/components/app/RecorrenciaPicker";
 import { BloqueioAcoes, CartaoBloqueio, FaixaDiaBloqueado } from "@/components/app/BloqueioAcoes";
+import { ResumoDoMes } from "@/components/app/ResumoDoMes";
 import {
   STATUS_ATIVOS, criarAgendamentosRecorrentes, proximoMes, salvarAtendimentoComItens, useAgenda, useBloqueios,
-  useBloqueiosNasDatas, useClientes, useConfig, useMembrosSeries, useProximosDaCliente, type Atendimento, type Status,
+  useBloqueiosNasDatas, useClientes, useConfig, useDespesas, useMembrosSeries, useProximosDaCliente, useValoresDoMes,
+  type Atendimento, type Status,
 } from "@/lib/data";
+import { agendadosEsquecidos, rendimentoDoMes, totalDoMes, totaisPorDia, valorCurto } from "@/lib/rendimento";
+import { resumoDespesas } from "@/lib/despesas";
 import {
   bloqueioQueImpede, datasBloqueadas, diaInteiro, horarioDoBloqueio, pularBloqueios, textoImpedimento, tituloBloqueio,
   type Bloqueio,
@@ -97,6 +101,10 @@ function Page() {
     visao === "mes" ? grade[grade.length - 1]! : dias[6]!,
   );
   const [bloqueioAberto, setBloqueioAberto] = useState<Bloqueio | null>(null);
+  // Visão Mês: o mês anterior (para comparar) e as despesas do mês (para o lucro previsto).
+  const mesAnterior = somarDias(`${mes}-01`, -1).slice(0, 7);
+  const { data: valoresAnterior, isLoading: carregandoAnterior } = useValoresDoMes(mesAnterior, visao === "mes");
+  const { data: despesasMes = [] } = useDespesas(mes, visao === "mes");
   const { data: cfg } = useConfig();
   const { data: clientes = [] } = useClientes();
   const qc = useQueryClient();
@@ -133,6 +141,10 @@ function Page() {
   const comAgenda = new Set(semana.filter(ativo).map((a) => a.data));
   const ativosPorDia = new Map<string, number>();
   for (const a of semana.filter(ativo)) ativosPorDia.set(a.data, (ativosPorDia.get(a.data) ?? 0) + 1);
+  // Rendimento do mês: concluído + agendado (faltas e cancelados fora), valor de cada dia e comparação.
+  const valorPorDia = totaisPorDia(semana);
+  const rendimento = rendimentoDoMes(semana, mes);
+  const anterior = valoresAnterior && !carregandoAnterior ? { mes: mesAnterior, total: totalDoMes(valoresAnterior, mesAnterior) } : null;
   const doDia = semana.filter((a) => a.data === dia);
   // Bloqueios: por dia (cadeado na semana e no mês), os do dia aberto e quem ficou dentro deles.
   const bloqPorDia = new Map<string, { diaTodo: boolean }>();
@@ -259,6 +271,7 @@ function Page() {
           <div className="grid grid-cols-7 gap-1 px-1 pt-1">
             {grade.map((d) => {
               const n = ativosPorDia.get(d) ?? 0;
+              const v = valorPorDia.get(d) ?? 0;
               const foraDoMes = !d.startsWith(mes);
               const bl = bloqPorDia.get(d);
               return (
@@ -266,9 +279,9 @@ function Page() {
                   key={d}
                   type="button"
                   onClick={() => { setDia(d); setVisao("dia"); }}
-                  aria-label={`${diaPorExtenso(d)}${d === hoje ? " (hoje)" : ""}, ${plural(n, "agendamento", "agendamentos")}${bl ? (bl.diaTodo ? ", dia bloqueado" : ", com horário bloqueado") : ""}`}
+                  aria-label={`${diaPorExtenso(d)}${d === hoje ? " (hoje)" : ""}, ${plural(n, "agendamento", "agendamentos")}${v > 0 ? `, ${brl(v)}` : ""}${bl ? (bl.diaTodo ? ", dia bloqueado" : ", com horário bloqueado") : ""}`}
                   className={cn(
-                    "flex h-16 flex-col items-center justify-start gap-1 rounded-xl pt-1.5 active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "flex h-[4.5rem] flex-col items-center justify-start gap-1 rounded-xl pt-1.5 active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     foraDoMes && "text-muted-foreground/60",
                     d === hoje && "bg-secondary font-semibold text-primary ring-1 ring-primary",
                     bl?.diaTodo && "bg-muted bg-hachura",
@@ -290,11 +303,28 @@ function Page() {
                       {bl && <Lock className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={2.5} aria-hidden />}
                     </span>
                   )}
+                  {v > 0 && (
+                    <span aria-hidden className={cn("text-[11px] font-semibold leading-none tabular-nums", foraDoMes ? "text-muted-foreground/60" : "text-muted-foreground")}>
+                      {valorCurto(v)}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
-          {isLoading && <Empty>Carregando...</Empty>}
+          {isLoading ? <Empty>Carregando...</Empty> : (
+            <div className="px-1">
+              <ResumoDoMes
+                mes={mes}
+                rendimento={rendimento}
+                anterior={anterior}
+                despesas={resumoDespesas(despesasMes).total}
+                esquecidos={agendadosEsquecidos(semana, mes, hoje)}
+                dona={cfg?.nome_dona ?? "Simone"}
+                onAbrirDia={(d) => { setDia(d); setVisao("dia"); }}
+              />
+            </div>
+          )}
         </div>
       ) : (
         <>
