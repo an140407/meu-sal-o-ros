@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  BadgeCheck, Ban, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, HandCoins, Lock, MessageCircle, Pencil, Plus, Repeat,
-  RotateCcw, Undo2, UserX,
+  BadgeCheck, Ban, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, HandCoins, Lock, MessageCircle, Pencil, Plus,
+  Repeat, RotateCcw, Undo2, UserX,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { TablesUpdate } from "@/integrations/supabase/types";
@@ -27,6 +27,7 @@ import { RecorrenciaPicker } from "@/components/app/RecorrenciaPicker";
 import { BloqueioAcoes, CartaoBloqueio, FaixaDiaBloqueado } from "@/components/app/BloqueioAcoes";
 import { ResumoDoMes } from "@/components/app/ResumoDoMes";
 import { SinalDrawer } from "@/components/app/SinalDrawer";
+import { GradeDoDia } from "@/components/app/GradeDoDia";
 import {
   STATUS_ATIVOS, criarAgendamentosRecorrentes, proximoMes, salvarAtendimentoComItens, useAgenda, useBloqueios,
   useBloqueiosNasDatas, useClientes, useConfig, useDespesas, useMembrosSeries, useProximosDaCliente, useValoresDoMes,
@@ -89,6 +90,16 @@ const ativo = (a: Atendimento) => STATUS_ATIVOS.includes(a.status);
 const intervalo = (a: Atendimento) =>
   a.hora ? `${horaHM(a.hora)}–${horaDeMinutos(minutos(a.hora) + a.duracao_min)}` : "Sem horário";
 
+/** Lista ou grade na Agenda do dia: lembrado neste aparelho (começa na lista). */
+const CHAVE_GRADE = "lunula.agenda.grade";
+const lerGrade = () => {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(CHAVE_GRADE) === "1";
+  } catch {
+    return false;
+  }
+};
+
 function Page() {
   const hoje = hojeISO();
   const [dia, setDia] = useState(hoje);
@@ -125,6 +136,17 @@ function Page() {
   const [sinalDe, setSinalDe] = useState<Atendimento | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
+  // Hora tocada num vão da grade (vale só para o próximo Agendar).
+  const [horaEscolhida, setHoraEscolhida] = useState<string | null>(null);
+  const [emGrade, setEmGrade] = useState(lerGrade);
+  const mudarGrade = (v: boolean) => {
+    setEmGrade(v);
+    try {
+      window.localStorage.setItem(CHAVE_GRADE, v ? "1" : "0");
+    } catch {
+      // Sem armazenamento (modo privado): vale só enquanto a tela estiver aberta.
+    }
+  };
   const [serieInicial, setSerieInicial] = useState(false);
   const [editing, setEditing] = useState<Atendimento | null>(null);
   const [acoes, setAcoes] = useState<Atendimento | null>(null);
@@ -446,7 +468,52 @@ function Page() {
 
             {!isLoading && <PainelDoDia dia={dia} atendimentos={doDia} dona={cfg?.nome_dona ?? "Simone"} />}
 
-            {isLoading ? <Empty>Carregando...</Empty> : linhas.length === 0 ? (
+            {!isLoading && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-2.5">
+                <label htmlFor="ver-grade" className="flex min-w-0 items-center gap-2">
+                  <CalendarClock className="size-5 shrink-0 text-primary" aria-hidden />
+                  <span className="min-w-0">
+                    <span className="block font-semibold">Ver em grade</span>
+                    <span className="block text-xs text-muted-foreground">Mostra os horários livres do dia</span>
+                  </span>
+                </label>
+                <Switch id="ver-grade" checked={emGrade} onCheckedChange={mudarGrade} />
+              </div>
+            )}
+
+            {isLoading ? <Empty>Carregando...</Empty> : emGrade ? (
+              <>
+                {/* Sem horário não tem lugar na grade: fica em cima, como na lista. */}
+                {doDia.filter((a) => ativo(a) && !a.hora).map((a) => (
+                  <CartaoAgendamento
+                    key={a.id}
+                    a={a}
+                    membros={membrosDe(a)}
+                    dona={cfg?.nome_dona ?? "Simone"}
+                    bloqueio={noBloqueio(a)}
+                    hoje={hoje}
+                    onClick={() => setAcoes(a)}
+                    onSinal={temSinalNoBanco(a) ? () => setSinalDe(a) : null}
+                  />
+                ))}
+                <GradeDoDia
+                  dia={dia}
+                  hoje={hoje}
+                  expediente={{ inicio: inicioExp, fim: fimExp }}
+                  atendimentos={doDia.filter((a) => ativo(a) && a.hora)}
+                  bloqueios={bloqDoDia}
+                  onAbrir={setAcoes}
+                  onBloqueio={setBloqueioAberto}
+                  onAgendar={(h) => {
+                    setHoraEscolhida(h);
+                    setEditing(null);
+                    setClienteInicial(undefined);
+                    setSerieInicial(false);
+                    setFormOpen(true);
+                  }}
+                />
+              </>
+            ) : linhas.length === 0 ? (
               bloqDiaTodo.length > 0 ? null : (
                 <div className="flex flex-col items-center gap-2 rounded-2xl bg-rose-gradient px-5 py-10 text-center">
                   <CalendarDays className="size-8 text-primary" aria-hidden />
@@ -690,7 +757,18 @@ function Page() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AgendaForm open={formOpen} onOpenChange={setFormOpen} editing={editing} dia={dia} horaSugerida={horaSugerida} clienteInicial={clienteInicial} serieInicial={serieInicial} />
+      <AgendaForm
+        open={formOpen}
+        onOpenChange={(o) => {
+          setFormOpen(o);
+          if (!o) setHoraEscolhida(null);
+        }}
+        editing={editing}
+        dia={dia}
+        horaSugerida={horaEscolhida ?? horaSugerida}
+        clienteInicial={clienteInicial}
+        serieInicial={serieInicial}
+      />
       <BloqueioAcoes bloqueio={bloqueioAberto} onClose={() => setBloqueioAberto(null)} agendamentos={semana} />
       <ConcluirForm atendimento={concluir} onClose={() => setConcluir(null)} />
       <SinalDrawer atendimento={sinalDe} onClose={() => setSinalDe(null)} />
