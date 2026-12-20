@@ -467,7 +467,9 @@ function Page() {
                       membros={membrosDe(l.a)}
                       dona={cfg?.nome_dona ?? "Simone"}
                       bloqueio={noBloqueio(l.a)}
+                      hoje={hoje}
                       onClick={() => setAcoes(l.a)}
+                      onSinal={temSinalNoBanco(l.a) ? () => setSinalDe(l.a) : null}
                     />
                   </li>
                 ))}
@@ -699,75 +701,113 @@ function Page() {
 
 /** Cartão de um agendamento na lista do dia. */
 function CartaoAgendamento({
-  a, membros, dona, bloqueio, onClick,
+  a, membros, dona, bloqueio, hoje, onClick, onSinal,
 }: {
   a: Atendimento;
   membros: Membro[];
   dona: string;
   /** Bloqueio em que este agendado ficou (marcado antes do bloqueio). */
   bloqueio: Bloqueio | null;
+  hoje: string;
   onClick: () => void;
+  /** Registrar ou editar o sinal direto do cartão; null antes do SQL do sinal. */
+  onSinal: (() => void) | null;
 }) {
   const recebedores = a.status === "realizado" ? recebedoresLabel(a.pagamentos, dona) : "";
   const sinal = a.status === "agendado" ? sinalAtivo(a) : null;
   const retido = sinalRetido(a);
   const devolvido = a.status !== "realizado" ? sinalDevolvido(a) : null;
+  const nome = a.clientes?.nome ?? "—";
+  // Linha do sinal embaixo dos serviços: selo pago (toca para editar) ou "Registrar sinal" (de hoje em diante).
+  const linhaSinal = !onSinal ? null : sinal ? "pago" : a.status === "agendado" && a.data >= hoje ? "registrar" : null;
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    // O cartão é um bloco com dois botões irmãos (abrir as ações e o sinal): botão dentro de botão não é válido.
+    <div
       className={cn(
-        "w-full rounded-2xl border border-l-4 bg-card px-4 py-3 text-left transition-transform duration-150 ease-out active:scale-[0.98] active:bg-muted motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+        "rounded-2xl border border-l-4 bg-card transition-transform duration-150 ease-out has-[.cartao-principal:active]:scale-[0.98] motion-reduce:transform-none",
         STATUS[a.status].borda,
         !ativo(a) && "opacity-50",
       )}
     >
-      <div className="flex items-center gap-2">
-        <span className="font-semibold tabular-nums">{intervalo(a)}</span>
-        <SeloSerie a={a} membros={membros} />
-        <span className={cn("ml-auto shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold", STATUS[a.status].badge)}>
-          {STATUS[a.status].label}
-        </span>
-      </div>
-      <div className="mt-1 flex items-baseline justify-between gap-3">
-        <span className={cn("min-w-0 truncate text-lg font-semibold", !ativo(a) && "line-through")}>
-          {a.clientes?.nome ?? "—"}
-        </span>
-        <span className="shrink-0 font-semibold tabular-nums">{brl(a.valor_bruto)}</span>
-      </div>
-      <div className="line-clamp-2 text-sm text-muted-foreground">{nomesItens(a.itens)}</div>
-      {recebedores && (
-        <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-          <span aria-hidden className="size-2 rounded-[3px] bg-parte-dona" />
-          {recebedores}
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          "cartao-principal w-full rounded-2xl px-4 pt-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          linhaSinal ? "pb-2" : "pb-3",
+        )}
+      >
+        <div className="flex items-center gap-2">
+          <span className="font-semibold tabular-nums">{intervalo(a)}</span>
+          <SeloSerie a={a} membros={membros} />
+          <span className={cn("ml-auto shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold", STATUS[a.status].badge)}>
+            {STATUS[a.status].label}
+          </span>
+        </div>
+        <div className="mt-1 flex items-baseline justify-between gap-3">
+          <span className={cn("min-w-0 truncate text-lg font-semibold", !ativo(a) && "line-through")}>
+            {a.clientes?.nome ?? "—"}
+          </span>
+          <span className="shrink-0 font-semibold tabular-nums">{brl(a.valor_bruto)}</span>
+        </div>
+        <div className="line-clamp-2 text-sm text-muted-foreground">{nomesItens(a.itens)}</div>
+        {recebedores && (
+          <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <span aria-hidden className="size-2 rounded-[3px] bg-parte-dona" />
+            {recebedores}
+          </div>
+        )}
+        {((sinal && !linhaSinal) || retido || devolvido || bloqueio) && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {sinal && !linhaSinal && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-300 tabular-nums">
+                Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /><span className="sr-only">pago,</span> {brl(sinal.valor)}
+              </span>
+            )}
+            {retido && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-400 tabular-nums">
+                <HandCoins className="size-3 shrink-0" aria-hidden /> Sinal retido {brl(retido.valor)}
+              </span>
+            )}
+            {devolvido && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-700 ring-1 ring-zinc-300">
+                <Undo2 className="size-3 shrink-0" aria-hidden /> Sinal devolvido
+              </span>
+            )}
+            {bloqueio && (
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-500">
+                <Lock className="size-3 shrink-0" aria-hidden />
+                <span className="truncate">No bloqueio · {tituloBloqueio(bloqueio)}</span>
+              </span>
+            )}
+          </div>
+        )}
+      </button>
+      {linhaSinal && (
+        <div className="px-4 pb-3">
+          {linhaSinal === "pago" && sinal ? (
+            <button
+              type="button"
+              onClick={onSinal ?? undefined}
+              aria-label={`Sinal de ${nome} pago, ${brl(sinal.valor)}. Editar sinal`}
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-300 transition-[transform,background-color] duration-150 ease-out tabular-nums active:scale-[0.97] active:bg-emerald-100 motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            >
+              Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /> {brl(sinal.valor)}
+              <Pencil className="ml-0.5 size-3 shrink-0 opacity-60" aria-hidden />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSinal ?? undefined}
+              aria-label={`Registrar sinal de ${nome}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-dashed border-primary/60 bg-primary/5 px-3.5 text-sm font-semibold text-primary transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] active:bg-primary/10 motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              <HandCoins className="size-4 shrink-0" aria-hidden /> Registrar sinal
+            </button>
+          )}
         </div>
       )}
-      {(sinal || retido || devolvido || bloqueio) && (
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {sinal && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-300 tabular-nums">
-              Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /><span className="sr-only">pago,</span> {brl(sinal.valor)}
-            </span>
-          )}
-          {retido && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-400 tabular-nums">
-              <HandCoins className="size-3 shrink-0" aria-hidden /> Sinal retido {brl(retido.valor)}
-            </span>
-          )}
-          {devolvido && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-700 ring-1 ring-zinc-300">
-              <Undo2 className="size-3 shrink-0" aria-hidden /> Sinal devolvido
-            </span>
-          )}
-          {bloqueio && (
-            <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-500">
-              <Lock className="size-3 shrink-0" aria-hidden />
-              <span className="truncate">No bloqueio · {tituloBloqueio(bloqueio)}</span>
-            </span>
-          )}
-        </div>
-      )}
-    </button>
+    </div>
   );
 }
 
