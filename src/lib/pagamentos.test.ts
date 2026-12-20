@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  dividirPagamento, formaPrincipal, formasLabel, pagamentosDoAtendimento, partesIniciais, partesTexto,
+  acompanharTotal, dividirPagamento, formaPrincipal, formasLabel, pagamentosDoAtendimento, partesIniciais, partesTexto,
   recebedoresLabel, resumoPagamentos, totaisPorForma, validarPagamentos, type ParteForm, type Recebedor,
 } from "./pagamentos";
 
@@ -54,6 +54,51 @@ describe("partesIniciais", () => {
   });
   it("carrega as partes gravadas", () => {
     expect(partesIniciais([{ forma: "dinheiro", valor: 20.5 }], 20.5).map((p) => p.valor)).toEqual(["20,50"]);
+  });
+});
+
+describe("sinal no pagamento", () => {
+  const sinal = { valor: 30, forma: "pix" as const, recebedor: "ana" as const, em: "2026-12-01" };
+
+  it("ao concluir, o sinal vem travado e o Pix fica com o resto", () => {
+    const [a, b, ...resto] = partesIniciais([], 150, sinal);
+    expect(a).toMatchObject({ forma: "pix", valor: "30,00", recebedor: "ana", travada: true });
+    expect(b).toMatchObject({ forma: "pix", valor: "120,00", recebedor: "ana" });
+    expect(b!.travada).toBeUndefined();
+    expect(resto).toEqual([]);
+    expect(partesIniciais([], 30, sinal).map((p) => p.valor)).toEqual(["30,00"]);
+  });
+
+  it("partes já gravadas: a igual ao sinal volta travada e em primeiro", () => {
+    const r = partesIniciais([{ forma: "credito", valor: 120 }, { forma: "pix", valor: 30, recebedor: "ana" }], 150, sinal);
+    expect(r.map((p) => [p.forma, p.valor, !!p.travada])).toEqual([["pix", "30,00", true], ["credito", "120,00", false]]);
+  });
+
+  it("o total muda: a parte livre acompanha descontando o sinal; sem resto, sai", () => {
+    const partes = partesIniciais([], 150, sinal);
+    expect(acompanharTotal(partes, 200)!.map((p) => p.valor)).toEqual(["30,00", "170,00"]);
+    expect(acompanharTotal(partes, 30)!.map((p) => p.valor)).toEqual(["30,00"]);
+    expect(acompanharTotal(partesIniciais([], 30, sinal), 90)!.map((p) => p.valor)).toEqual(["30,00", "60,00"]);
+    expect(acompanharTotal([parte("pix", "10"), parte("credito", "20")], 50)).toBeNull();
+    expect(acompanharTotal([parte("pix", "10")], 50)!.map((p) => p.valor)).toEqual(["50,00"]);
+  });
+
+  it("dividir não parte o sinal ao meio", () => {
+    const so = partesIniciais([], 30, sinal);
+    const r = dividirPagamento(so, 30);
+    expect(r).toHaveLength(2);
+    expect(r[0]).toMatchObject({ valor: "30,00", travada: true });
+    expect(r[1]!.valor).toBe("");
+  });
+
+  it("falta ou cancelamento: o pagamento é só o sinal retido (devolvido = nada)", () => {
+    const base = { forma_pagamento: "pix", valor_bruto: 150, taxa_percentual: 0, atendimento_pagamentos: [] };
+    const comSinal = { ...base, sinal_valor: 30, sinal_forma: "dinheiro", sinal_recebedor: "simone", sinal_em: "2026-12-01" };
+    expect(pagamentosDoAtendimento({ ...comSinal, status: "faltou" })).toEqual([
+      { forma: "dinheiro", valor: 30, taxa_percentual: 0, recebedor: "simone" },
+    ]);
+    expect(pagamentosDoAtendimento({ ...comSinal, status: "cancelado", sinal_devolvido_em: "2026-12-02" })).toEqual([]);
+    expect(pagamentosDoAtendimento({ ...base, status: "faltou" })).toEqual([]);
   });
 });
 

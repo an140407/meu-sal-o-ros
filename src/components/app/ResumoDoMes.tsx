@@ -28,7 +28,7 @@ export function ResumoDoMes({
   onAbrirDia: (dia: string) => void;
 }) {
   const nome = nomeDoMes(mes);
-  const vazio = r.concluido.atendimentos === 0 && r.agendado.atendimentos === 0;
+  const vazio = r.concluido.atendimentos === 0 && r.agendado.atendimentos === 0 && r.retidos.atendimentos === 0;
   const pct = anterior ? variacao(r.total, anterior.total) : null;
   const lucro = Math.round((r.ana - despesas) * 100) / 100;
 
@@ -62,7 +62,8 @@ export function ResumoDoMes({
         </div>
         <p className="font-display text-3xl tabular-nums">{brl(r.total)}</p>
         <p className="text-xs text-muted-foreground">
-          Concluídos e agendados{r.agendado.atendimentos > 0 ? "; a parte agendada é previsão" : ""}.
+          Concluídos e agendados{r.retidos.atendimentos > 0 ? ", mais sinais retidos" : ""}
+          {r.agendado.atendimentos > 0 ? "; a parte agendada é previsão" : ""}.
           {r.taxas > 0 && <span className="tabular-nums"> Taxas já descontadas: {brl(r.taxas)}.</span>}
         </p>
       </div>
@@ -81,9 +82,21 @@ export function ResumoDoMes({
           <dt>
             <span className="font-medium">Agendado</span>
             <span className="text-muted-foreground"> · {plural(r.agendado.atendimentos, "atendimento", "atendimentos")}</span>
+            {r.agendado.sinais > 0 && (
+              <span className="block text-xs text-muted-foreground tabular-nums">{brl(r.agendado.sinais)} já recebidos de sinal</span>
+            )}
           </dt>
           <dd className="font-semibold tabular-nums">{brl(r.agendado.valor)}</dd>
         </div>
+        {r.retidos.atendimentos > 0 && (
+          <div className="flex items-center justify-between gap-3 py-2.5">
+            <dt>
+              <span className="font-medium">Sinais retidos</span>
+              <span className="text-muted-foreground"> · {plural(r.retidos.atendimentos, "atendimento", "atendimentos")}</span>
+            </dt>
+            <dd className="font-semibold tabular-nums">{brl(r.retidos.valor)}</dd>
+          </div>
+        )}
       </dl>
 
       <div className="space-y-1">

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, CalendarPlus, Lock, Repeat, Trash2, UserPlus } from "lucide-react";
+import { AlertTriangle, CalendarPlus, HandCoins, Lock, Repeat, Trash2, UserPlus } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import {
@@ -19,6 +19,7 @@ import { ServicosPicker } from "./ServicosPicker";
 import { RecorrenciaPicker } from "./RecorrenciaPicker";
 import { RemarcarSerie } from "./RemarcarSerie";
 import { BloqueioForm } from "./BloqueioForm";
+import { SinalCampos, sinalFormInicial, type SinalForm } from "./SinalCampos";
 import { useRemarcacaoSerie, type ModoSerie } from "./useRemarcacaoSerie";
 import {
   STATUS_ATIVOS, criarAgendamentosRecorrentes, remarcarProximosDaSerie, salvarAtendimentoComItens, useAgenda,
@@ -32,6 +33,7 @@ import {
 } from "@/lib/bloqueios";
 import { INTERVALO_PADRAO, conflitosDasDatas, gerarDatas, proximosDaSerie, type Ocupado } from "@/lib/recorrencia";
 import { mensagemErro } from "@/lib/erros";
+import { colunasDoSinal, sinalAtivo, temSinalNoBanco, validarSinal } from "@/lib/sinal";
 import { plural } from "@/lib/texto";
 import { cn } from "@/lib/utils";
 
@@ -94,6 +96,9 @@ export function AgendaForm({
   const [intervalo, setIntervalo] = useState(INTERVALO_PADRAO);
   const [vezes, setVezes] = useState(VEZES_PADRAO);
   const [puladas, setPuladas] = useState<Set<string>>(new Set());
+  // Sinal já pago (só em novo agendamento; numa série, fica no primeiro).
+  const [comSinal, setComSinal] = useState(false);
+  const [sinalF, setSinalF] = useState<SinalForm>(sinalFormInicial(null));
   // Série (ao editar): "Só este" ou "Este e os próximos", com os próximos que a Ana deixar marcados.
   const [modoSerie, setModoSerie] = useState<ModoSerie>("este");
   const [excluidosSerie, setExcluidosSerie] = useState<Set<string>>(new Set());
@@ -111,6 +116,8 @@ export function AgendaForm({
     setPuladas(new Set());
     setModoSerie(serieInicial ? "proximos" : "este");
     setExcluidosSerie(new Set());
+    setComSinal(false);
+    setSinalF(sinalFormInicial(null));
     if (editing) {
       setClienteId(editing.cliente_id);
       setItens(itensParaForm(editing.itens));
@@ -189,6 +196,15 @@ export function AgendaForm({
     if ("erro" in v) return void toast.error(v.erro);
     if (!data || !hora) return void toast.error("Informe data e hora.");
     if (impede) return void toast.error(avisoImpedimento(impede));
+    const totalNovo = totaisForm(itens).valor;
+    if (!editing && comSinal) {
+      const vs = validarSinal(sinalF.valor, totalNovo);
+      if ("erro" in vs) return void toast.error(vs.erro);
+    }
+    const sinalAntes = editing?.status === "agendado" ? sinalAtivo(editing) : null;
+    if (sinalAntes && Math.round(sinalAntes.valor * 100) > Math.round(totalNovo * 100)) {
+      return void toast.error(`O sinal (${brl(sinalAntes.valor)}) passa do novo total (${brl(totalNovo)}). Edite o sinal antes.`);
+    }
     if (datasSerie.length === 0) return void toast.error("Nenhuma data para agendar.");
     if (levarProximos && remarcacao.passado) {
       return void toast.error("Algum dos próximos cairia numa data que já passou. Desmarque ou escolha outra data.");
@@ -246,6 +262,10 @@ export function AgendaForm({
   async function gravar() {
     const v = validarItens(itens);
     if ("erro" in v) return void toast.error(v.erro);
+    // Sinal do agendamento novo (já validado no salvar; confere de novo por segurança).
+    const vs = !editing && comSinal ? validarSinal(sinalF.valor, totaisForm(itens).valor) : null;
+    if (vs && "erro" in vs) return void toast.error(vs.erro);
+    const sinal = vs ? colunasDoSinal({ valor: vs.valor, forma: sinalF.forma, recebedor: sinalF.recebedor, em: null }, hoje) : null;
     setSaving(true);
     try {
       if (repetir && !editing && datasSerie.length > 1) {
@@ -254,15 +274,23 @@ export function AgendaForm({
         });
         toast.success(`${plural(ids.length, "agendamento criado", "agendamentos criados")} · ${intervalo === 1 ? "todo dia" : `a cada ${intervalo} dias`}`);
         qc.invalidateQueries({ queryKey: ["clientes"] });
+        if (sinal) {
+          // O sinal fica só no primeiro horário da série.
+          const { error: eSinal } = await supabase.from("atendimentos").update(sinal).in("id", ids).eq("data", datasSerie[0]!);
+          if (eSinal) toast.error(`Série criada, mas o sinal não foi registrado: ${mensagemErro(eSinal, "registre pelo primeiro horário")}.`);
+          else toast.success(`Sinal de ${brl(sinal.sinal_valor)} no primeiro (${datasSerie[0]!.slice(8, 10)}/${datasSerie[0]!.slice(5, 7)})`);
+        }
       } else {
         const campos = { cliente_id: clienteId, data, hora, observacoes: obs.trim() || null };
         const { atendimento, duracaoAjustada } = await salvarAtendimentoComItens(
           editing?.id ?? null,
           // forma_pagamento é obrigatória; a forma real é escolhida ao concluir.
-          editing ? campos : { ...campos, forma_pagamento: "pix", status: "agendado" },
+          editing ? campos : { ...campos, forma_pagamento: "pix", status: "agendado", ...(sinal ?? {}) },
           v.itens,
         );
-        toast.success(`${editing ? "Agendamento atualizado" : "Agendado"} · ${brl(atendimento.valor_bruto)}`);
+        toast.success(
+          `${editing ? "Agendamento atualizado" : "Agendado"} · ${brl(atendimento.valor_bruto)}${sinal ? ` · sinal ${brl(sinal.sinal_valor)}` : ""}`,
+        );
         if (duracaoAjustada) toast.warning(`A duração total foi limitada a ${atendimento.duracao_min} min.`);
         if (editing && levarProximos) {
           try {
@@ -481,6 +509,35 @@ export function AgendaForm({
                   </section>
                 )}
 
+                {!editing && temSinalNoBanco(cfg) && (
+                  <section className="space-y-4 rounded-2xl border bg-card p-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <label htmlFor="ja-sinal" className="flex items-center gap-2 font-semibold">
+                        <HandCoins className="size-5 text-primary" aria-hidden /> Já mandou sinal
+                      </label>
+                      <Switch
+                        id="ja-sinal"
+                        checked={comSinal}
+                        onCheckedChange={(v) => {
+                          setComSinal(v);
+                          // Valor começa no sinal padrão dos Ajustes.
+                          if (v && !sinalF.valor) setSinalF(sinalFormInicial(cfg?.sinal_padrao));
+                        }}
+                      />
+                    </div>
+                    {comSinal && (
+                      <>
+                        {repetir && datasSerie.length > 1 && (
+                          <p className="-mt-2 text-xs text-muted-foreground">
+                            O sinal fica só no primeiro horário ({datasSerie[0]!.slice(8, 10)}/{datasSerie[0]!.slice(5, 7)}).
+                          </p>
+                        )}
+                        <SinalCampos value={sinalF} onChange={setSinalF} dona={cfg?.nome_dona ?? "Simone"} />
+                      </>
+                    )}
+                  </section>
+                )}
+
                 {editing && proximos.length > 0 && (
                   <RemarcarSerie
                     modo={modoSerie}
@@ -537,6 +594,9 @@ export function AgendaForm({
                 : proximos.length > 0
                   ? "Este horário faz parte de uma série. Se a cliente desmarcou, prefira Cancelar, que mantém o histórico."
                   : "Essa ação não pode ser desfeita. Se a cliente desmarcou, prefira Cancelar, que mantém o histórico."}
+              {editing && editing.status !== "realizado" && sinalAtivo(editing)
+                ? ` O sinal de ${brl(sinalAtivo(editing)!.valor)} registrado aqui também some${editing.status === "agendado" ? "" : " do Acerto"}.`
+                : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className={cn(proximos.length > 0 && "sm:flex-col sm:space-x-0 sm:gap-2")}>

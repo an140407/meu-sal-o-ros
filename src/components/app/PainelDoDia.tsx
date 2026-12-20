@@ -28,7 +28,7 @@ export function PainelDoDia({ dia, atendimentos, dona }: { dia: string; atendime
   // Pendências de outros dias (o dia aberto usa os dados da tela, mais frescos).
   const outros = pendencias(acertosPorDia(realizados, repasses).filter((a) => a.dia !== dia));
 
-  if (acerto.atendimentos === 0 && acerto.repasses.length === 0) {
+  if (acerto.atendimentos === 0 && acerto.retidos.atendimentos === 0 && acerto.repasses.length === 0) {
     if (previstos.length === 0) return null;
     return (
       <p className="flex items-center justify-between gap-3 rounded-2xl border border-dashed bg-card/60 px-4 py-3 text-sm">
@@ -52,6 +52,11 @@ export function PainelDoDia({ dia, atendimentos, dona }: { dia: string; atendime
           </span>
         </div>
         <p className="font-display text-3xl tabular-nums">{brl(acerto.bruto)}</p>
+        {acerto.retidos.atendimentos > 0 && (
+          <p className="text-xs text-muted-foreground tabular-nums">
+            Inclui {brl(acerto.retidos.valor)} de sinal retido ({plural(acerto.retidos.atendimentos, "falta ou cancelamento", "faltas ou cancelamentos")})
+          </p>
+        )}
         {acerto.taxas > 0 && (
           <p className="text-xs text-muted-foreground tabular-nums">
             Líquido {brl(acerto.liquido)} · taxas {brl(acerto.taxas)}

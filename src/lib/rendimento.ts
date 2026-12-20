@@ -1,15 +1,19 @@
 import { divisao, type AtendimentoDivisao } from "./acerto";
+import { sinalAtivo, sinalRetido, type CamposSinal } from "./sinal";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Só concluídos e agendados contam; faltas e cancelamentos ficam fora. */
+/** Só concluídos e agendados contam; faltas e cancelamentos ficam fora (menos o sinal que ficou). */
 const CONTA = ["realizado", "agendado"];
 
 export type Rendimento = {
-  /** Total que as clientes pagam no mês: concluído + agendado. */
+  /** Total que as clientes pagam no mês: concluído + agendado + sinais retidos. */
   total: number;
   concluido: { atendimentos: number; valor: number };
-  agendado: { atendimentos: number; valor: number };
+  /** `sinais`: quanto desses agendados já veio adiantado de sinal (já está dentro de `valor`). */
+  agendado: { atendimentos: number; valor: number; sinais: number };
+  /** Faltas e cancelamentos em que o sinal ficou com a Ana. */
+  retidos: { atendimentos: number; valor: number };
   /** Parte da Ana: concluído pelo líquido real × % + agendado estimado pelo valor × % gravado. */
   ana: number;
   /** Parte da dona do salão (o resto). */
@@ -29,34 +33,45 @@ export function rendimentoDoMes(atendimentos: AtendimentoDivisao[], mes: string)
   const agendados = doMes.filter((a) => a.status === "agendado");
   let valorAgendado = 0;
   let anaAgendado = 0;
+  let sinais = 0;
   for (const a of agendados) {
     const v = Number(a.valor_bruto) || 0;
     valorAgendado += v;
     anaAgendado += (v * (Number(a.percentual_ana) || 0)) / 100;
+    sinais += sinalAtivo(a)?.valor ?? 0;
   }
   const ana = r2(feito.ana + anaAgendado);
   return {
     total: r2(feito.bruto + valorAgendado),
-    concluido: { atendimentos: feito.atendimentos, valor: feito.bruto },
-    agendado: { atendimentos: agendados.length, valor: r2(valorAgendado) },
+    concluido: { atendimentos: feito.atendimentos, valor: r2(feito.bruto - feito.retidos.valor) },
+    agendado: { atendimentos: agendados.length, valor: r2(valorAgendado), sinais: r2(sinais) },
+    retidos: feito.retidos,
     ana,
     dona: r2(feito.liquido + valorAgendado - ana),
     taxas: feito.taxas,
   };
 }
 
-/** Total de cada dia (concluído + agendado), para o calendário do mês. */
-export function totaisPorDia(atendimentos: Pick<AtendimentoDivisao, "data" | "status" | "valor_bruto">[]): Map<string, number> {
+type ValorDoDia = Pick<AtendimentoDivisao, "data" | "status" | "valor_bruto"> & CamposSinal;
+
+/** Total de cada dia (concluído + agendado + sinal retido), para o calendário do mês. */
+export function totaisPorDia(atendimentos: ValorDoDia[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const a of atendimentos) {
-    if (!CONTA.includes(a.status)) continue;
-    out.set(a.data, r2((out.get(a.data) ?? 0) + (Number(a.valor_bruto) || 0)));
+    let v: number;
+    if (CONTA.includes(a.status)) v = Number(a.valor_bruto) || 0;
+    else {
+      const s = sinalRetido(a);
+      if (!s) continue;
+      v = s.valor;
+    }
+    out.set(a.data, r2((out.get(a.data) ?? 0) + v));
   }
   return out;
 }
 
 /** Soma do mês pela mesma regra (para comparar com o mês anterior). */
-export const totalDoMes = (atendimentos: Pick<AtendimentoDivisao, "data" | "status" | "valor_bruto">[], mes: string) =>
+export const totalDoMes = (atendimentos: ValorDoDia[], mes: string) =>
   r2([...totaisPorDia(atendimentos.filter((a) => a.data.startsWith(mes))).values()].reduce((s, v) => s + v, 0));
 
 const umaCasa = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });

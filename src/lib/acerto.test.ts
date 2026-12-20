@@ -52,6 +52,39 @@ describe("divisao", () => {
   });
 });
 
+describe("divisao com sinal retido", () => {
+  const retido = (data: string, valor: number, o: Partial<AtendimentoDivisao> = {}): AtendimentoDivisao => ({
+    data, status: "faltou", valor_bruto: 150, valor_liquido: 150, percentual_ana: 70, pagamentos: [],
+    sinal_valor: valor, sinal_forma: "pix", sinal_recebedor: "ana", sinal_em: "2026-12-01", ...o,
+  });
+
+  it("falta com sinal: o sinal entra no bruto e na divisão 70/30, sem contar como atendimento concluído", () => {
+    const d = divisao([at("2026-12-05", [[100, "ana"]]), retido("2026-12-05", 30)]);
+    expect(d).toMatchObject({ atendimentos: 1, retidos: { atendimentos: 1, valor: 30 }, bruto: 130, liquido: 130, ana: 91, dona: 39 });
+    expect(devidoDaDivisao(d)).toBe(39);
+  });
+
+  it("sinal recebido pela dona: ela já está com o dinheiro, então a Ana não manda", () => {
+    const d = divisao([retido("2026-12-05", 30, { status: "cancelado", sinal_recebedor: "simone" })]);
+    expect(d.recebido).toEqual({ ana: 0, simone: 30 });
+    expect(devidoDaDivisao(d)).toBe(-21); // dona manda os 70% da Ana
+  });
+
+  it("sinal devolvido, agendado com sinal e falta sem sinal não entram", () => {
+    const d = divisao([
+      retido("2026-12-05", 30, { sinal_devolvido_em: "2026-12-04" }),
+      retido("2026-12-06", 30, { status: "agendado" }),
+      retido("2026-12-07", 30, { sinal_valor: null, sinal_forma: null, sinal_recebedor: null, sinal_em: null }),
+    ]);
+    expect(d).toMatchObject({ atendimentos: 0, retidos: { atendimentos: 0, valor: 0 }, bruto: 0, ana: 0 });
+  });
+
+  it("dia só com sinal retido aparece no acerto diário", () => {
+    const dias = acertosPorDia([retido("2026-12-05", 30)], []);
+    expect(dias.map((d) => [d.dia, d.falta])).toEqual([["2026-12-05", 9]]);
+  });
+});
+
 describe("acerto do dia e pendências", () => {
   const atends = [
     at("2026-11-14", [[500, "ana"]]), // antes do início: já acertado

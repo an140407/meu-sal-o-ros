@@ -78,6 +78,9 @@ export type Membro = {
   serie_id: string | null;
   hora?: string | null;
   duracao_min?: number;
+  /** Sinal do agendamento (para avisar ao cancelar a série). */
+  sinal_valor?: number | null;
+  sinal_devolvido_em?: string | null;
 };
 
 /** Posição do agendamento na série, por data: { n: 3, m: 12 }. */

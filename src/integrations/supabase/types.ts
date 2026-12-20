@@ -122,6 +122,11 @@ export type Database = {
           percentual_ana: number
           serie_id: string | null
           servico_id: string | null
+          sinal_devolvido_em: string | null
+          sinal_em: string | null
+          sinal_forma: string | null
+          sinal_recebedor: string | null
+          sinal_valor: number | null
           status: string
           taxa_percentual: number
           user_id: string
@@ -140,6 +145,11 @@ export type Database = {
           percentual_ana?: number
           serie_id?: string | null
           servico_id?: string | null
+          sinal_devolvido_em?: string | null
+          sinal_em?: string | null
+          sinal_forma?: string | null
+          sinal_recebedor?: string | null
+          sinal_valor?: number | null
           status?: string
           taxa_percentual?: number
           user_id?: string
@@ -158,6 +168,11 @@ export type Database = {
           percentual_ana?: number
           serie_id?: string | null
           servico_id?: string | null
+          sinal_devolvido_em?: string | null
+          sinal_em?: string | null
+          sinal_forma?: string | null
+          sinal_recebedor?: string | null
+          sinal_valor?: number | null
           status?: string
           taxa_percentual?: number
           user_id?: string
@@ -271,27 +286,33 @@ export type Database = {
       configuracoes: {
         Row: {
           hora_fim: string | null
+          chave_pix: string | null
           hora_inicio: string | null
           nome_dona: string
           percentual_ana: number
+          sinal_padrao: number | null
           taxa_credito: number
           taxa_debito: number
           user_id: string
         }
         Insert: {
           hora_fim?: string | null
+          chave_pix?: string | null
           hora_inicio?: string | null
           nome_dona?: string
           percentual_ana?: number
+          sinal_padrao?: number | null
           taxa_credito?: number
           taxa_debito?: number
           user_id?: string
         }
         Update: {
           hora_fim?: string | null
+          chave_pix?: string | null
           hora_inicio?: string | null
           nome_dona?: string
           percentual_ana?: number
+          sinal_padrao?: number | null
           taxa_credito?: number
           taxa_debito?: number
           user_id?: string
