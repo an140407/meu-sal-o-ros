@@ -24,7 +24,8 @@ describe("rendimentoDoMes", () => {
     const r = rendimentoDoMes(lista, "2026-12");
     expect(r.total).toBe(430);
     expect(r.concluido).toEqual({ atendimentos: 2, valor: 150 });
-    expect(r.agendado).toEqual({ atendimentos: 2, valor: 280 });
+    expect(r.agendado).toEqual({ atendimentos: 2, valor: 280, sinais: 0 });
+    expect(r.retidos).toEqual({ atendimentos: 0, valor: 0 });
   });
 
   it("divide o mês inteiro: concluído pela divisão real, agendado pelo % gravado", () => {
@@ -42,7 +43,42 @@ describe("rendimentoDoMes", () => {
 
   it("mês sem nada", () => {
     expect(rendimentoDoMes([], "2026-12")).toEqual({
-      total: 0, concluido: { atendimentos: 0, valor: 0 }, agendado: { atendimentos: 0, valor: 0 }, ana: 0, dona: 0, taxas: 0,
+      total: 0, concluido: { atendimentos: 0, valor: 0 }, agendado: { atendimentos: 0, valor: 0, sinais: 0 },
+      retidos: { atendimentos: 0, valor: 0 }, ana: 0, dona: 0, taxas: 0,
+    });
+  });
+
+  describe("com sinal", () => {
+    const sinal = (valor: number, o: Partial<AtendimentoDivisao> = {}): Partial<AtendimentoDivisao> =>
+      ({ sinal_valor: valor, sinal_forma: "pix", sinal_recebedor: "ana", sinal_em: "2026-12-01", ...o });
+
+    it("agendado com sinal: o valor do mês é o mesmo, e mostra quanto já veio de sinal", () => {
+      const r = rendimentoDoMes([at("2026-12-10", "agendado", 150, sinal(30)), at("2026-12-11", "agendado", 80)], "2026-12");
+      expect(r.total).toBe(230);
+      expect(r.agendado).toEqual({ atendimentos: 2, valor: 230, sinais: 30 });
+    });
+
+    it("falta ou cancelamento com sinal retido entra no total e na divisão; devolvido não", () => {
+      const r = rendimentoDoMes(
+        [
+          at("2026-12-01", "realizado", 100),
+          at("2026-12-02", "faltou", 150, sinal(30)),
+          at("2026-12-03", "cancelado", 150, sinal(20)),
+          at("2026-12-04", "cancelado", 150, sinal(40, { sinal_devolvido_em: "2026-12-03" })),
+        ],
+        "2026-12",
+      );
+      expect(r.concluido).toEqual({ atendimentos: 1, valor: 100 });
+      expect(r.retidos).toEqual({ atendimentos: 2, valor: 50 });
+      expect(r.total).toBe(150);
+      expect(r.ana).toBe(105); // (100 + 50) × 70%
+      expect(r.dona).toBe(45);
+    });
+
+    it("sinal retido aparece no valor do dia e no total do mês (para comparar com o anterior)", () => {
+      const lista = [at("2026-11-03", "faltou", 150, sinal(30)), at("2026-11-03", "agendado", 60), at("2026-11-04", "cancelado", 99)];
+      expect([...totaisPorDia(lista).entries()]).toEqual([["2026-11-03", 90]]);
+      expect(totalDoMes(lista, "2026-11")).toBe(90);
     });
   });
 });

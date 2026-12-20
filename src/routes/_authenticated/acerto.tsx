@@ -21,6 +21,7 @@ import {
 import { resumoDespesas } from "@/lib/despesas";
 import { nomesItens } from "@/lib/itens";
 import { partesTexto, totaisPorForma } from "@/lib/pagamentos";
+import { sinalRetido } from "@/lib/sinal";
 import { mensagemErro } from "@/lib/erros";
 import { plural } from "@/lib/texto";
 import { cn } from "@/lib/utils";
@@ -75,12 +76,18 @@ function Page() {
       `Acerto ${mesAno(mes)}`,
       "",
       ...atends.map((a) => {
+        const s = sinalRetido(a);
+        if (s) {
+          const quem = s.recebedor === "simone" ? ` (${dona})` : "";
+          return `${dataHora(a.data, a.hora)} - ${a.clientes?.nome ?? "—"} - ${a.status === "faltou" ? "Falta" : "Cancelado"}, sinal retido - ${brl(s.valor)}${quem}`;
+        }
         const base = `${dataHora(a.data, a.hora)} - ${a.clientes?.nome ?? "—"} - ${nomesItens(a.itens)} - ${brl(a.valor_bruto)}`;
         const recebeuDona = a.pagamentos.some((p) => p.recebedor === "simone");
         return a.pagamentos.length > 1 || recebeuDona ? `${base} (${partesTexto(a.pagamentos, dona)})` : base;
       }),
       "",
       `Produção: ${brl(d.bruto)}`,
+      ...(d.retidos.atendimentos > 0 ? [`Sinais retidos (já na produção): ${brl(d.retidos.valor)}`] : []),
       ...(d.taxas > 0 ? [`Taxas: ${brl(d.taxas)}`, `Líquido: ${brl(d.liquido)}`] : []),
       `Parte da Ana (${pctAna}%): ${brl(d.ana)}`,
       `Parte da ${dona} (${100 - pctAna}%): ${brl(d.dona)}`,
@@ -118,7 +125,10 @@ function Page() {
           <div>
             <div className="flex items-baseline justify-between gap-3">
               <h2 id="producao-titulo" className="text-xl">Produção de {mesAno(mes).split(" ")[0]?.toLowerCase()}</h2>
-              <span className="text-sm text-muted-foreground">{plural(d.atendimentos, "atendimento", "atendimentos")}</span>
+              <span className="text-right text-sm text-muted-foreground">
+                {plural(d.atendimentos, "atendimento", "atendimentos")}
+                {d.retidos.atendimentos > 0 && ` · ${plural(d.retidos.atendimentos, "sinal retido", "sinais retidos")}`}
+              </span>
             </div>
             {isLoading ? <p className="text-muted-foreground">Carregando…</p> : (
               <p className="font-display text-4xl tabular-nums">{brl(d.bruto)}</p>
@@ -137,6 +147,7 @@ function Page() {
                     {linha("Total líquido", d.liquido, true)}
                   </div>
                 )}
+                {d.retidos.atendimentos > 0 && <div>{linha("Sinais retidos (faltas e cancelamentos)", d.retidos.valor)}</div>}
                 <div>
                   {linha("Recebido pela Ana", d.recebido.ana)}
                   {linha(`Recebido pela ${dona}`, d.recebido.simone)}

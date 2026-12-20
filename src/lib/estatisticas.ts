@@ -1,4 +1,5 @@
 import { agregarPorServico, type ItemServico } from "./itens";
+import { sinalRetido, type CamposSinal } from "./sinal";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -24,7 +25,7 @@ export function aPartirDoPrimeiroMes<T extends { qtd: number }>(porMes: T[]): T[
   return i <= 0 ? porMes : porMes.slice(i);
 }
 
-export type AtendimentoEstat = {
+export type AtendimentoEstat = CamposSinal & {
   data: string;
   status: string;
   valor_bruto: number | string;
@@ -54,13 +55,22 @@ const top5 = (m: Map<string, Ranking>) =>
 export function estatisticas(atendimentos: AtendimentoEstat[], meses: string[], hoje: string) {
   const noPeriodo = atendimentos.filter((a) => meses.includes(a.data.slice(0, 7)));
   const realizados = noPeriodo.filter((a) => a.status === "realizado");
+  // Sinal que ficou numa falta ou cancelamento também é faturamento (e entra na parte da Ana).
+  const retidos = noPeriodo.flatMap((a) => {
+    const s = sinalRetido(a);
+    return s ? [{ data: a.data, valor: s.valor, ana: (s.valor * Number(a.percentual_ana)) / 100 }] : [];
+  });
 
   const porMes = meses.map((mes) => {
     const doMes = realizados.filter((a) => a.data.startsWith(mes));
+    const sinais = retidos.filter((r) => r.data.startsWith(mes));
     return {
       mes,
-      bruto: r2(doMes.reduce((s, a) => s + Number(a.valor_bruto), 0)),
-      ana: r2(doMes.reduce((s, a) => s + (Number(a.valor_liquido) * Number(a.percentual_ana)) / 100, 0)),
+      bruto: r2(doMes.reduce((s, a) => s + Number(a.valor_bruto), 0) + sinais.reduce((s, r) => s + r.valor, 0)),
+      ana: r2(
+        doMes.reduce((s, a) => s + (Number(a.valor_liquido) * Number(a.percentual_ana)) / 100, 0) +
+          sinais.reduce((s, r) => s + r.ana, 0),
+      ),
       qtd: doMes.length,
     };
   });
@@ -82,7 +92,7 @@ export function estatisticas(atendimentos: AtendimentoEstat[], meses: string[], 
     realizados: realizados.length,
     bruto,
     ana: r2(porMes.reduce((s, m) => s + m.ana, 0)),
-    ticketMedio: realizados.length ? r2(bruto / realizados.length) : 0,
+    ticketMedio: realizados.length ? r2(realizados.reduce((s, a) => s + Number(a.valor_bruto), 0) / realizados.length) : 0,
     topServicos: agregarPorServico(realizados.flatMap((a) => a.itens)),
     topClientes: top5(clientes),
     faltas,

@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables, TablesInsert, TablesUpdate } from "@/integrations/supabase/types";
 import { itensDoAtendimento, limitarDuracao, somaItens, type ItemServico } from "./itens";
 import { pagamentosDoAtendimento, type Pagamento } from "./pagamentos";
+import { sinalRetido } from "./sinal";
 import type { Membro, Ocupado } from "./recorrencia";
 import type { RepasseDiario } from "./acerto";
 import { novaSerieId, type Bloqueio } from "./bloqueios";
@@ -124,6 +125,11 @@ export const proximoMes = (mes: string) => {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
 };
 
+/** Status que podem ter dinheiro no acerto: concluído, ou falta/cancelamento com sinal retido. */
+const STATUS_COM_DINHEIRO: Status[] = ["realizado", "faltou", "cancelado"];
+const comDinheiro = <T extends Atendimento>(lista: T[]) => lista.filter((a) => a.status === "realizado" || sinalRetido(a));
+
+/** Concluídos do mês e faltas/cancelamentos com sinal retido (o Acerto). */
 export const useAtendimentosMes = (mes: string) =>
   useQuery({
     queryKey: ["atendimentos", "mes", mes],
@@ -132,14 +138,14 @@ export const useAtendimentosMes = (mes: string) =>
         .from("atendimentos")
         .select(SELECT_ATENDIMENTO)
         .order("ordem", ORDEM_ITENS)
-        .eq("status", "realizado")
+        .in("status", STATUS_COM_DINHEIRO)
         .gte("data", `${mes}-01`)
         .lt("data", proximoMes(mes))
         .order("data")
         .order("hora", { nullsFirst: false })
         .order("created_at");
       if (error) throw error;
-      return comItens(data);
+      return comDinheiro(comItens(data));
     },
   });
 
@@ -196,7 +202,7 @@ export const useAtendimentosPeriodo = (inicio: string, fim: string) =>
 
 export type Despesa = Tables<"despesas">;
 
-/** Só data, status e valor dos atendimentos do mês: para comparar com o mês anterior. */
+/** Só data, status, valor e sinal dos atendimentos do mês: para comparar com o mês anterior. */
 export const useValoresDoMes = (mes: string, ativo = true) =>
   useQuery({
     queryKey: ["atendimentos", "valores", mes],
@@ -204,7 +210,8 @@ export const useValoresDoMes = (mes: string, ativo = true) =>
     queryFn: async () => {
       const { data, error } = await supabase
         .from("atendimentos")
-        .select("data, status, valor_bruto")
+        // "*" (e não as colunas do sinal pelo nome): antes do SQL do sinal a consulta continua funcionando.
+        .select("*")
         .gte("data", `${mes}-01`)
         .lt("data", proximoMes(mes));
       if (error) throw error;
@@ -229,7 +236,7 @@ export const useDespesas = (mes: string, ativo = true) =>
     },
   });
 
-/** Concluídos de `desde` em diante (acerto diário entre a Ana e a dona). */
+/** Concluídos (e sinais retidos em faltas/cancelamentos) de `desde` em diante: acerto diário entre a Ana e a dona. */
 export const useRealizadosDesde = (desde: string) =>
   useQuery({
     queryKey: ["atendimentos", "realizados-desde", desde],
@@ -238,12 +245,12 @@ export const useRealizadosDesde = (desde: string) =>
         .from("atendimentos")
         .select(SELECT_ATENDIMENTO)
         .order("ordem", ORDEM_ITENS)
-        .eq("status", "realizado")
+        .in("status", STATUS_COM_DINHEIRO)
         .gte("data", desde)
         .order("data")
         .order("hora", { nullsFirst: false });
       if (error) throw error;
-      return comItens(data);
+      return comDinheiro(comItens(data));
     },
   });
 
@@ -359,7 +366,7 @@ export const useMembrosSeries = (serieIds: string[]) => {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("atendimentos")
-        .select("id, data, hora, duracao_min, status, serie_id")
+        .select("*") // inclui o sinal quando o SQL já foi aplicado, sem quebrar antes dele
         .in("serie_id", ids);
       if (error) throw error;
       const m = new Map<string, Membro[]>();

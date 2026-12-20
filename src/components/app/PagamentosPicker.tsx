@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef } from "react";
-import { AlertCircle, CircleCheck, Split, Trash2 } from "lucide-react";
+import { AlertCircle, CircleCheck, Lock, Split, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { FORMAS, brl, parseValor } from "@/lib/format";
+import { FORMAS, brl, formaLabel, parseValor } from "@/lib/format";
 import {
-  MAX_PARTES, RECEBEDORES, dividirPagamento, resumoPagamentos, taxaDaForma, valorParaCampo, type ParteForm, type Taxas,
+  MAX_PARTES, RECEBEDORES, acompanharTotal, dividirPagamento, resumoPagamentos, taxaDaForma, type ParteForm, type Taxas,
 } from "@/lib/pagamentos";
 import { cn } from "@/lib/utils";
 
@@ -12,7 +12,8 @@ const pctBR = (n: number) => `${n.toLocaleString("pt-BR", { maximumFractionDigit
 /**
  * Como a cliente pagou: uma ou mais partes (até 4), cada uma com forma, valor em R$ e quem
  * recebeu o dinheiro (Ana ou a dona do salão). Com uma parte só, ela acompanha o total quando
- * os serviços mudam. A validação final fica em validarPagamentos.
+ * os serviços mudam. O sinal já pago vem como parte travada (só leitura). A validação final
+ * fica em validarPagamentos.
  */
 export function PagamentosPicker({
   total, partes, onChange, taxas, dona,
@@ -28,13 +29,15 @@ export function PagamentosPicker({
   const id = useId();
   const r = resumoPagamentos(partes, total, taxas);
 
-  // Parte única acompanha o total (ex.: removeu um serviço).
+  // Parte única acompanha o total (ex.: removeu um serviço), descontado o sinal travado.
   const totalAnterior = useRef(total);
   useEffect(() => {
     if (totalAnterior.current === total) return;
     totalAnterior.current = total;
-    if (partes.length === 1) onChange([{ ...partes[0]!, valor: valorParaCampo(total) }]);
+    const novas = acompanharTotal(partes, total);
+    if (novas) onChange(novas);
   }, [total, partes, onChange]);
+  const livres = partes.filter((p) => !p.travada).length;
 
   const alterar = (key: string, patch: Partial<ParteForm>) =>
     onChange(partes.map((p) => (p.key === key ? { ...p, ...patch } : p)));
@@ -67,6 +70,20 @@ export function PagamentosPicker({
           const taxa = taxaDaForma(p.forma, taxas);
           const valor = parseValor(p.valor);
           const campo = `${id}-valor-${p.key}`;
+          if (p.travada) {
+            return (
+              <li key={p.key} className="flex items-center gap-3 rounded-2xl border border-dashed bg-muted/50 px-3 py-2.5">
+                <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className="font-semibold">Sinal já pago</div>
+                  <div className="text-xs text-muted-foreground">
+                    {formaLabel(p.forma)} · {nomeDe(p.recebedor)} recebeu
+                  </div>
+                </div>
+                <span className="font-semibold tabular-nums">{brl(valor)}</span>
+              </li>
+            );
+          }
           return (
             <li key={p.key} className="rounded-2xl border bg-card p-2.5">
               <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label={`Forma da parte ${i + 1}`}>
@@ -98,7 +115,7 @@ export function PagamentosPicker({
                     onChange={(e) => alterar(p.key, { valor: e.target.value })}
                   />
                 </div>
-                {partes.length > 1 && (
+                {livres > 1 && (
                   <button
                     type="button"
                     onClick={() => onChange(partes.filter((x) => x.key !== p.key))}

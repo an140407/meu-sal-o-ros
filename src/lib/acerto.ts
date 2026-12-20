@@ -1,5 +1,6 @@
 import { brl } from "./format";
 import type { Pagamento, Recebedor } from "./pagamentos";
+import { sinalRetido, type CamposSinal } from "./sinal";
 
 /**
  * Primeiro dia do acerto diário entre a Ana e a dona do salão. Até 14/11/2026 ficou tudo
@@ -18,11 +19,13 @@ export type AtendimentoDivisao = {
   valor_liquido: number | string;
   percentual_ana: number | string;
   pagamentos: Pick<Pagamento, "valor" | "taxa_percentual" | "recebedor">[];
-};
+} & CamposSinal;
 
 export type Divisao = {
   /** Atendimentos concluídos considerados. */
   atendimentos: number;
+  /** Faltas e cancelamentos em que o sinal ficou com a Ana: já entram em bruto, líquido e na divisão. */
+  retidos: { atendimentos: number; valor: number };
   bruto: number;
   liquido: number;
   taxas: number;
@@ -37,11 +40,23 @@ export type Divisao = {
 /**
  * Produção e divisão dos atendimentos concluídos. O que a dona recebeu vem das partes marcadas
  * "simone" (descontada a taxa da parte); o resto do líquido ficou com a Ana — assim
- * recebido.ana + recebido.simone = líquido, sem diferença de centavo.
+ * recebido.ana + recebido.simone = líquido, sem diferença de centavo. Falta ou cancelamento com
+ * sinal retido conta o sinal como um atendimento de valor = sinal (sem taxa), dividido pelo % da
+ * Ana gravado nele.
  */
 export function divisao(atendimentos: AtendimentoDivisao[]): Divisao {
-  let n = 0, bruto = 0, liquido = 0, ana = 0, recebidoDona = 0;
+  let n = 0, bruto = 0, liquido = 0, ana = 0, recebidoDona = 0, nRetidos = 0, retido = 0;
   for (const a of atendimentos) {
+    const s = sinalRetido(a);
+    if (s) {
+      nRetidos++;
+      retido += s.valor;
+      bruto += s.valor;
+      liquido += s.valor;
+      ana += (s.valor * (Number(a.percentual_ana) || 0)) / 100;
+      if (s.recebedor === "simone") recebidoDona += s.valor;
+      continue;
+    }
     if (a.status !== "realizado") continue;
     n++;
     const liq = Number(a.valor_liquido) || 0;
@@ -58,6 +73,7 @@ export function divisao(atendimentos: AtendimentoDivisao[]): Divisao {
   const RD = r2(recebidoDona);
   return {
     atendimentos: n,
+    retidos: { atendimentos: nRetidos, valor: r2(retido) },
     bruto: r2(bruto),
     liquido: L,
     taxas: r2(bruto - liquido),
@@ -95,14 +111,14 @@ export function acertoDoDia(dia: string, atendimentos: AtendimentoDivisao[], rep
   return { ...d, dia, devido, repassado, falta: r2(devido - repassado), repasses: doDia };
 }
 
-/** Um acerto por dia com movimento (concluídos ou repasses) desde `desde`, do mais recente ao mais antigo. */
+/** Um acerto por dia com movimento (concluídos, sinais retidos ou repasses) desde `desde`, do mais recente ao mais antigo. */
 export function acertosPorDia(
   atendimentos: AtendimentoDivisao[],
   repasses: RepasseDiario[],
   desde: string = INICIO_ACERTO_DIARIO,
 ): AcertoDia[] {
   const dias = new Set<string>();
-  for (const a of atendimentos) if (a.status === "realizado" && a.data >= desde) dias.add(a.data);
+  for (const a of atendimentos) if ((a.status === "realizado" || sinalRetido(a)) && a.data >= desde) dias.add(a.data);
   for (const r of repasses) if (r.dia >= desde) dias.add(r.dia);
   return [...dias].sort().reverse().map((dia) => acertoDoDia(dia, atendimentos, repasses));
 }

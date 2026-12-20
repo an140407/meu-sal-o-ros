@@ -1,4 +1,5 @@
 import { FORMAS, brl, formaLabel, parseValor, type Forma } from "./format";
+import { sinalRetido, type CamposSinal, type Sinal } from "./sinal";
 
 /** Quem recebeu o dinheiro de uma parte: a Ana ou a dona do salão (no banco, sempre "simone"). */
 export type Recebedor = "ana" | "simone";
@@ -8,8 +9,11 @@ const comoRecebedor = (r: unknown): Recebedor => (r === "simone" ? "simone" : "a
 /** Uma parte do pagamento de um atendimento (tabela atendimento_pagamentos). */
 export type Pagamento = { forma: Forma; valor: number; taxa_percentual: number; recebedor: Recebedor };
 
-/** Parte como digitada no formulário (valor em texto). */
-export type ParteForm = { key: string; forma: Forma; valor: string; recebedor: Recebedor };
+/**
+ * Parte como digitada no formulário (valor em texto). `travada` = o sinal que a cliente já pagou:
+ * entra no pagamento, mas não dá para mudar nem tirar no formulário.
+ */
+export type ParteForm = { key: string; forma: Forma; valor: string; recebedor: Recebedor; travada?: true };
 
 /** Taxas atuais da maquininha, em %. */
 export type Taxas = { debito: number; credito: number };
@@ -30,7 +34,8 @@ export const novaChaveParte = () => `parte-${++seq}`;
 
 /**
  * Partes do atendimento em ordem. Concluídos sem partes (versões antigas) viram uma parte só
- * com forma_pagamento e valor_bruto. Total 0 (serviço grátis) não tem parte.
+ * com forma_pagamento e valor_bruto. Total 0 (serviço grátis) não tem parte. Falta ou
+ * cancelamento: só o sinal que ficou (se ficou), que é o que entrou de dinheiro.
  */
 export function pagamentosDoAtendimento(a: {
   atendimento_pagamentos?:
@@ -39,7 +44,12 @@ export function pagamentosDoAtendimento(a: {
   forma_pagamento: string;
   valor_bruto: number | string;
   taxa_percentual: number | string;
-}): Pagamento[] {
+  status?: string;
+} & CamposSinal): Pagamento[] {
+  if (a.status === "faltou" || a.status === "cancelado") {
+    const s = sinalRetido({ ...a, status: a.status });
+    return s ? [{ forma: s.forma, valor: s.valor, taxa_percentual: 0, recebedor: s.recebedor }] : [];
+  }
   const lista = a.atendimento_pagamentos ?? [];
   if (lista.length > 0) {
     return [...lista]
@@ -84,17 +94,59 @@ export function formaPrincipal(pagamentos: { forma: Forma; valor: number }[]): F
   return melhor?.forma ?? "pix";
 }
 
-/** Partes iniciais do formulário: as gravadas ou, sem nenhuma, Pix com o total. */
-export function partesIniciais(pagamentos: { forma: Forma; valor: number; recebedor?: Recebedor }[], total: number): ParteForm[] {
+/**
+ * Partes iniciais do formulário: as gravadas ou, sem nenhuma, Pix com o total. Com sinal (ao
+ * concluir), o sinal vem primeiro e travado, e a parte em Pix fica só com o que falta. Se já há
+ * partes gravadas (voltou para agendado e vai concluir de novo), a parte igual ao sinal volta
+ * travada e em primeiro.
+ */
+export function partesIniciais(
+  pagamentos: { forma: Forma; valor: number; recebedor?: Recebedor }[],
+  total: number,
+  sinal?: Sinal | null,
+): ParteForm[] {
   if (pagamentos.length > 0) {
-    return pagamentos.map((p) => ({
+    const partes: ParteForm[] = pagamentos.map((p) => ({
       key: novaChaveParte(),
       forma: p.forma,
       valor: valorParaCampo(p.valor),
       recebedor: comoRecebedor(p.recebedor),
     }));
+    const i = sinal
+      ? pagamentos.findIndex(
+          (p) => p.forma === sinal.forma && centavos(p.valor) === centavos(sinal.valor) && comoRecebedor(p.recebedor) === sinal.recebedor,
+        )
+      : -1;
+    if (i < 0) return partes;
+    return [{ ...partes[i]!, travada: true }, ...partes.filter((_, j) => j !== i)];
+  }
+  if (sinal) {
+    const travada: ParteForm = {
+      key: novaChaveParte(), forma: sinal.forma, valor: valorParaCampo(sinal.valor), recebedor: sinal.recebedor, travada: true,
+    };
+    const resto = r2(total - sinal.valor);
+    return resto > 0 ? [travada, { key: novaChaveParte(), forma: "pix", valor: valorParaCampo(resto), recebedor: "ana" }] : [travada];
   }
   return [{ key: novaChaveParte(), forma: "pix", valor: valorParaCampo(total), recebedor: "ana" }];
+}
+
+/**
+ * O total mudou (serviço trocado): com uma parte livre só, ela acompanha o total (menos o sinal
+ * travado). Sobrou nada além do sinal: a parte livre sai; faltou e não há parte livre: entra uma
+ * em Pix. Com duas ou mais partes livres, não mexe (devolve null).
+ */
+export function acompanharTotal(partes: ParteForm[], total: number): ParteForm[] | null {
+  const travadas = partes.filter((p) => p.travada);
+  const livres = partes.filter((p) => !p.travada);
+  if (livres.length > 1) return null;
+  const pago = travadas.reduce((s, p) => {
+    const v = parseValor(p.valor);
+    return s + (Number.isFinite(v) ? v : 0);
+  }, 0);
+  const resto = r2(total - pago);
+  if (travadas.length === 0) return livres[0] ? [{ ...livres[0], valor: valorParaCampo(total) }] : null;
+  if (resto <= 0) return livres.length === 0 ? null : travadas;
+  return [...travadas, livres[0] ? { ...livres[0], valor: valorParaCampo(resto) } : { key: novaChaveParte(), forma: "pix", valor: valorParaCampo(resto), recebedor: "ana" }];
 }
 
 export type ResumoPagamentos = {
@@ -177,7 +229,8 @@ export function dividirPagamento(partes: ParteForm[], total: number): ParteForm[
 
   const ultima = partes[partes.length - 1];
   const vUltima = ultima ? parseValor(ultima.valor) : Number.NaN;
-  if (!ultima || !Number.isFinite(vUltima) || vUltima <= 0.01) {
+  // O sinal travado não se divide: entra uma parte nova vazia.
+  if (!ultima || ultima.travada || !Number.isFinite(vUltima) || vUltima <= 0.01) {
     return [...partes, { key: novaChaveParte(), forma, valor: "", recebedor: "ana" }];
   }
   const metade = Math.floor((vUltima * 100) / 2) / 100;

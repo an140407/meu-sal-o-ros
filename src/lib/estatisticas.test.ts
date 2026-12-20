@@ -131,6 +131,25 @@ describe("estatisticas", () => {
   });
 });
 
+describe("estatisticas com sinal retido", () => {
+  it("falta com sinal retido entra no faturamento e na parte da Ana, sem mexer no ticket médio", () => {
+    const sinal = { sinal_valor: 30, sinal_forma: "pix", sinal_recebedor: "ana", sinal_em: "2026-12-01" };
+    const e = estatisticas(
+      [
+        at({ data: "2026-12-02" }),
+        at({ data: "2026-12-03", status: "faltou", valor_bruto: 150, ...sinal }),
+        at({ data: "2026-12-04", status: "cancelado", valor_bruto: 150, ...sinal, sinal_devolvido_em: "2026-12-03" }),
+      ],
+      ["2026-12"],
+      "2026-12-31",
+    );
+    expect(e.porMes[0]).toMatchObject({ bruto: 130, ana: 91, qtd: 1 });
+    expect(e.bruto).toBe(130);
+    expect(e.ticketMedio).toBe(100);
+    expect(e.faltas).toBe(1);
+  });
+});
+
 describe("aPartirDoPrimeiroMes", () => {
   it("corta só os meses vazios do começo", () => {
     const m = [{ mes: "a", qtd: 0 }, { mes: "b", qtd: 2 }, { mes: "c", qtd: 0 }, { mes: "d", qtd: 1 }];

@@ -2,7 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Ban, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, Lock, MessageCircle, Pencil, Plus, Repeat, RotateCcw, UserX } from "lucide-react";
+import {
+  BadgeCheck, Ban, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, HandCoins, Lock, MessageCircle, Pencil, Plus, Repeat,
+  RotateCcw, Undo2, UserX,
+} from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { TablesUpdate } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
@@ -23,6 +26,7 @@ import { PainelDoDia } from "@/components/app/PainelDoDia";
 import { RecorrenciaPicker } from "@/components/app/RecorrenciaPicker";
 import { BloqueioAcoes, CartaoBloqueio, FaixaDiaBloqueado } from "@/components/app/BloqueioAcoes";
 import { ResumoDoMes } from "@/components/app/ResumoDoMes";
+import { SinalDrawer } from "@/components/app/SinalDrawer";
 import {
   STATUS_ATIVOS, criarAgendamentosRecorrentes, proximoMes, salvarAtendimentoComItens, useAgenda, useBloqueios,
   useBloqueiosNasDatas, useClientes, useConfig, useDespesas, useMembrosSeries, useProximosDaCliente, useValoresDoMes,
@@ -40,13 +44,16 @@ import {
 import { plural } from "@/lib/texto";
 import { itensParaForm, limitarDuracao, nomesItens, somaItens, totaisForm, validarItens, type ItemForm } from "@/lib/itens";
 import { formaPrincipal, partesIniciais, recebedoresLabel, validarPagamentos, type ParteForm } from "@/lib/pagamentos";
+import {
+  mensagemCobrarSinal, sinalAtivo, sinalDevolvido, sinalRetido, temSinalNoBanco, type CamposSinal,
+} from "@/lib/sinal";
 import { mensagemErro } from "@/lib/erros";
 import {
-  brl, dataBR, diaDoMes, diaPorExtenso, diaSemanaCurto, hojeISO, horaAgora, horaDeMinutos, horaHM,
+  brl, dataBR, diaDoMes, diaPorExtenso, diaSemanaCurto, formaLabel, hojeISO, horaAgora, horaDeMinutos, horaHM,
   inicioSemana, mesAno, minutos, somarDias,
 } from "@/lib/format";
 import { gradeMes } from "@/lib/agenda";
-import { linkGoogleAgenda, linkWhatsapp } from "@/lib/links";
+import { linkGoogleAgenda, linkWhatsapp, linkWhatsappTexto } from "@/lib/links";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/agenda")({
@@ -110,7 +117,12 @@ function Page() {
   const qc = useQueryClient();
   const { data: series } = useMembrosSeries(semana.flatMap((a) => (a.serie_id ? [a.serie_id] : [])));
   const membrosDe = (a: Atendimento) => (a.serie_id ? series?.get(a.serie_id) ?? [] : []);
-  const [cancelarSerie, setCancelarSerie] = useState<Atendimento | null>(null);
+  // Cancelar com escolha: série (só este / este e os próximos) e/ou o que fazer com o sinal.
+  // `cancelando` fica com o último aberto, para o diálogo não esvaziar enquanto fecha.
+  const [cancelando, setCancelando] = useState<Atendimento | null>(null);
+  const [cancelarAberto, setCancelarAberto] = useState(false);
+  const [destinoSinal, setDestinoSinal] = useState<"ficar" | "devolver" | null>(null);
+  const [sinalDe, setSinalDe] = useState<Atendimento | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [serieInicial, setSerieInicial] = useState(false);
@@ -189,6 +201,44 @@ function Page() {
     abrir(url);
   }
 
+  function cobrarSinal(a: Atendimento) {
+    const cliente = clientes.find((c) => c.id === a.cliente_id);
+    const padrao = Number(cfg?.sinal_padrao);
+    const url = linkWhatsappTexto(
+      cliente?.telefone,
+      mensagemCobrarSinal({
+        cliente: a.clientes?.nome ?? cliente?.nome ?? "",
+        data: a.data,
+        hora: a.hora,
+        valor: padrao > 0 ? padrao : null,
+        chavePix: cfg?.chave_pix ?? null,
+      }),
+    );
+    if (!url) return void toast.error("Cliente sem telefone válido");
+    abrir(url);
+  }
+
+  /** Falta ou cancelamento: o sinal que tinha ficado volta para a cliente (sai da divisão). */
+  async function devolverSinal(a: Atendimento) {
+    if (mudandoStatus) return;
+    setMudandoStatus(true);
+    const { error } = await supabase.from("atendimentos").update({ sinal_devolvido_em: hoje }).eq("id", a.id);
+    setMudandoStatus(false);
+    if (error) return void toast.error(mensagemErro(error, "Não foi possível salvar."));
+    setAcoes(null);
+    qc.invalidateQueries({ queryKey: ["atendimentos"] });
+    toast.success("Sinal devolvido · saiu da divisão", {
+      action: {
+        label: "Desfazer",
+        onClick: async () => {
+          const { error: e } = await supabase.from("atendimentos").update({ sinal_devolvido_em: null }).eq("id", a.id);
+          if (e) return void toast.error("Não foi possível desfazer.");
+          qc.invalidateQueries({ queryKey: ["atendimentos"] });
+        },
+      },
+    });
+  }
+
   function adicionarGoogleAgenda(a: Atendimento) {
     // Só observações do agendamento; nada da anamnese vai para o Google.
     const url = linkGoogleAgenda({
@@ -205,24 +255,44 @@ function Page() {
 
   const [mudandoStatus, setMudandoStatus] = useState(false);
 
-  /** Muda o status de `a` (e de `outros`, na mesma situação). O Desfazer volta exatamente esses ids. */
-  async function mudarStatus(a: Atendimento, status: Status, msg: string, outros: string[] = []) {
+  /**
+   * Muda o status de `a` (e de `outros`, na mesma situação). `devolver`: ids cujo sinal volta para a
+   * cliente junto (cancelamento). O Desfazer volta exatamente esses ids (e o sinal).
+   */
+  async function mudarStatus(a: Atendimento, status: Status, msg: string, outros: string[] = [], devolver: string[] = []) {
     if (mudandoStatus) return;
     setMudandoStatus(true);
     const ids = [a.id, ...outros];
-    const patch: TablesUpdate<"atendimentos"> & { status: Status } = { status };
-    const { error } = await supabase.from("atendimentos").update(patch).in("id", ids);
+    const comDevolucao = ids.filter((id) => devolver.includes(id));
+    const semDevolucao = ids.filter((id) => !devolver.includes(id));
+    // Duas atualizações só quando há sinal devolvido e também agendamento sem sinal.
+    const atualizar = async (st: Status, devolvidoEm: string | null) => {
+      if (comDevolucao.length > 0) {
+        const patch: TablesUpdate<"atendimentos"> & { status: Status } = { status: st, sinal_devolvido_em: devolvidoEm };
+        const { error } = await supabase.from("atendimentos").update(patch).in("id", comDevolucao);
+        if (error) return error;
+      }
+      if (semDevolucao.length > 0) {
+        const patch: TablesUpdate<"atendimentos"> & { status: Status } = { status: st };
+        const { error } = await supabase.from("atendimentos").update(patch).in("id", semDevolucao);
+        if (error) return error;
+      }
+      return null;
+    };
+    const error = await atualizar(status, hoje);
     setMudandoStatus(false);
-    if (error) return void toast.error("Não foi possível salvar.");
+    if (error) {
+      qc.invalidateQueries({ queryKey: ["atendimentos"] });
+      return void toast.error(mensagemErro(error, "Não foi possível salvar."));
+    }
     setAcoes(null);
-    setCancelarSerie(null);
+    setCancelarAberto(false);
     qc.invalidateQueries({ queryKey: ["atendimentos"] });
     toast.success(msg, {
       action: {
         label: "Desfazer",
         onClick: async () => {
-          const volta: TablesUpdate<"atendimentos"> & { status: Status } = { status: a.status };
-          const { error: e } = await supabase.from("atendimentos").update(volta).in("id", ids);
+          const e = await atualizar(a.status, null);
           if (e) return void toast.error("Não foi possível desfazer.");
           qc.invalidateQueries({ queryKey: ["atendimentos"] });
         },
@@ -439,19 +509,39 @@ function Page() {
                         <Repeat /> Remarcar este e os próximos
                       </Button>
                     )}
+                    {temSinalNoBanco(acoes) && (
+                      <QuadroSinal
+                        a={acoes}
+                        dona={cfg?.nome_dona ?? "Simone"}
+                        onRegistrar={() => { setSinalDe(acoes); setAcoes(null); }}
+                        onCobrar={() => cobrarSinal(acoes)}
+                      />
+                    )}
                     <Button size="xl" variant="outline" onClick={() => confirmarWhatsapp(acoes)}><MessageCircle /> Confirmar por WhatsApp</Button>
                     <Button size="xl" variant="outline" onClick={() => adicionarGoogleAgenda(acoes)}><CalendarPlus /> Adicionar ao Google Agenda</Button>
                     <div className="grid grid-cols-2 gap-3">
-                      <Button variant="outline" className="h-14 rounded-2xl text-base" disabled={mudandoStatus} onClick={() => mudarStatus(acoes, "faltou", "Marcado como falta")}><UserX /> Faltou</Button>
+                      <Button
+                        variant="outline"
+                        className="h-14 rounded-2xl text-base"
+                        disabled={mudandoStatus}
+                        onClick={() => {
+                          const s = sinalAtivo(acoes);
+                          void mudarStatus(acoes, "faltou", s ? `Marcado como falta · o sinal de ${brl(s.valor)} fica e entra na divisão` : "Marcado como falta");
+                        }}
+                      >
+                        <UserX /> Faltou
+                      </Button>
                       <Button
                         variant="outline"
                         className="h-14 rounded-2xl text-base text-destructive"
                         disabled={mudandoStatus}
-                        onClick={() =>
-                          proximosDaSerie(acoes.data, membrosDe(acoes)).length > 0
-                            ? setCancelarSerie(acoes)
-                            : mudarStatus(acoes, "cancelado", "Agendamento cancelado")
-                        }
+                        onClick={() => {
+                          const proximos = proximosDaSerie(acoes.data, membrosDe(acoes));
+                          if (proximos.length === 0 && !sinalAtivo(acoes)) return void mudarStatus(acoes, "cancelado", "Agendamento cancelado");
+                          setDestinoSinal(null);
+                          setCancelando(acoes);
+                          setCancelarAberto(true);
+                        }}
                       >
                         <Ban /> Cancelar
                       </Button>
@@ -460,12 +550,36 @@ function Page() {
                 )}
                 {(acoes.status === "cancelado" || acoes.status === "faltou") && (
                   <>
+                    {(() => {
+                      const retido = sinalRetido(acoes);
+                      return retido ? (
+                        <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                          <p className="flex items-center gap-2 font-semibold">
+                            <HandCoins className="size-4 shrink-0" aria-hidden /> Sinal retido · {brl(retido.valor)}
+                          </p>
+                          <p>Ficou com {retido.recebedor === "ana" ? "a Ana" : `a ${cfg?.nome_dona ?? "Simone"}`} e entra na divisão do dia.</p>
+                          <Button variant="outline" className="h-11 w-full rounded-xl bg-card text-base" disabled={mudandoStatus} onClick={() => devolverSinal(acoes)}>
+                            <Undo2 /> Devolver para a cliente
+                          </Button>
+                        </div>
+                      ) : null;
+                    })()}
+                    <NotaSinalDevolvido a={acoes} />
                     <Button size="xl" disabled={mudandoStatus} onClick={() => mudarStatus(acoes, "agendado", "Voltou para agendado")}><RotateCcw /> Voltar para agendado</Button>
                     <Button size="xl" variant="secondary" onClick={() => { setEditing(acoes); setSerieInicial(false); setAcoes(null); setFormOpen(true); }}><Pencil /> Editar</Button>
                   </>
                 )}
                 {acoes.status === "realizado" && (
                   <>
+                    {(() => {
+                      const s = sinalAtivo(acoes);
+                      return s ? (
+                        <p className="flex items-center gap-2 rounded-xl bg-muted px-3 py-2.5 text-sm text-muted-foreground">
+                          <BadgeCheck className="size-4 shrink-0" aria-hidden />
+                          Sinal de {brl(s.valor)} ({formaLabel(s.forma)}) já entrou no pagamento.
+                        </p>
+                      ) : null;
+                    })()}
                     <Button size="xl" variant="secondary" onClick={() => { setEditRealizado(acoes); setAcoes(null); }}><Pencil /> Editar atendimento</Button>
                     <Button size="xl" variant="outline" disabled={mudandoStatus} onClick={() => mudarStatus(acoes, "agendado", "Voltou para agendado")}><RotateCcw /> Voltar para agendado</Button>
                   </>
@@ -476,37 +590,98 @@ function Page() {
         </DrawerContent>
       </Drawer>
 
-      <AlertDialog open={!!cancelarSerie} onOpenChange={(o) => !o && !mudandoStatus && setCancelarSerie(null)}>
+      <AlertDialog open={cancelarAberto} onOpenChange={(o) => !o && !mudandoStatus && setCancelarAberto(false)}>
         <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancelar agendamento?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Este horário faz parte de uma série. Concluídos e datas anteriores não mudam.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {cancelarSerie && (
-            <div className="grid gap-2">
-              <Button
-                variant="outline"
-                className="h-12 rounded-xl text-base text-destructive"
-                disabled={mudandoStatus}
-                onClick={() => mudarStatus(cancelarSerie, "cancelado", "Agendamento cancelado")}
-              >
-                Só este ({cancelarSerie.data.slice(8, 10)}/{cancelarSerie.data.slice(5, 7)})
-              </Button>
-              <Button
-                variant="outline"
-                className="h-12 rounded-xl text-base text-destructive"
-                disabled={mudandoStatus}
-                onClick={() => {
-                  const outros = proximosDaSerie(cancelarSerie.data, membrosDe(cancelarSerie)).map((m) => m.id);
-                  void mudarStatus(cancelarSerie, "cancelado", `${plural(outros.length + 1, "agendamento cancelado", "agendamentos cancelados")}`, outros);
-                }}
-              >
-                Este e os próximos ({proximosDaSerie(cancelarSerie.data, membrosDe(cancelarSerie)).length + 1})
-              </Button>
-            </div>
-          )}
+          {cancelando && (() => {
+            const proximos = proximosDaSerie(cancelando.data, membrosDe(cancelando));
+            const sinalEste = sinalAtivo(cancelando);
+            const proximosComSinal = proximos.filter((m) => sinalAtivo(m)).length;
+            const escolher = !!sinalEste || proximosComSinal > 0;
+            const ddmm = `${cancelando.data.slice(8, 10)}/${cancelando.data.slice(5, 7)}`;
+            const cancelar = (outros: Membro[]) => {
+              const todos: (CamposSinal & { id: string })[] = [cancelando, ...outros];
+              const comSinal = todos.filter((x) => sinalAtivo(x));
+              const valor = comSinal.reduce((soma, x) => soma + (sinalAtivo(x)?.valor ?? 0), 0);
+              const base = outros.length > 0 ? plural(outros.length + 1, "agendamento cancelado", "agendamentos cancelados") : "Agendamento cancelado";
+              const msg =
+                comSinal.length === 0 ? base
+                  : destinoSinal === "devolver" ? `${base} · sinal devolvido`
+                    : `${base} · o sinal de ${brl(valor)} fica e entra na divisão`;
+              void mudarStatus(cancelando, "cancelado", msg, outros.map((m) => m.id), destinoSinal === "devolver" ? comSinal.map((x) => x.id) : []);
+            };
+            return (
+              <>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Cancelar agendamento?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {proximos.length > 0 ? "Este horário faz parte de uma série. Concluídos e datas anteriores não mudam." : null}
+                    {proximos.length > 0 && escolher ? " " : null}
+                    {sinalEste
+                      ? `A cliente mandou sinal de ${brl(sinalEste.valor)} para este horário${proximosComSinal > 0 ? ` (e há sinal em ${plural(proximosComSinal, "dos próximos", "dos próximos")})` : ""}.`
+                      : proximosComSinal > 0 ? `Há sinal pago em ${plural(proximosComSinal, "dos próximos", "dos próximos")}.` : null}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                {escolher && (
+                  <fieldset className="space-y-2">
+                    <legend className="mb-2 text-sm font-semibold">O que fazer com o sinal?</legend>
+                    <div className="grid gap-2" role="radiogroup" aria-label="O que fazer com o sinal">
+                      {([
+                        ["ficar", "Fica com a Ana", "Entra na divisão, como numa falta."],
+                        ["devolver", "Devolver para a cliente", "Fica só a anotação, fora da divisão."],
+                      ] as const).map(([v, titulo, desc]) => (
+                        <button
+                          key={v}
+                          type="button"
+                          role="radio"
+                          aria-checked={destinoSinal === v}
+                          onClick={() => setDestinoSinal(v)}
+                          className={cn(
+                            "rounded-xl border px-3 py-2.5 text-left transition-[transform,background-color] duration-150 ease-out active:scale-[0.98] motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                            destinoSinal === v ? "border-primary bg-secondary" : "bg-card",
+                          )}
+                        >
+                          <span className="block font-semibold">{titulo}</span>
+                          <span className="block text-sm text-muted-foreground">{desc}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
+                <div className="grid gap-2">
+                  {proximos.length > 0 ? (
+                    <>
+                      <Button
+                        variant="outline"
+                        className="h-12 rounded-xl text-base text-destructive"
+                        disabled={mudandoStatus || (!!sinalEste && !destinoSinal)}
+                        onClick={() => cancelar([])}
+                      >
+                        Só este ({ddmm})
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="h-12 rounded-xl text-base text-destructive"
+                        disabled={mudandoStatus || (escolher && !destinoSinal)}
+                        onClick={() => cancelar(proximos)}
+                      >
+                        Este e os próximos ({proximos.length + 1})
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      className="h-12 rounded-xl text-base text-destructive"
+                      disabled={mudandoStatus || !destinoSinal}
+                      onClick={() => cancelar([])}
+                    >
+                      Cancelar agendamento
+                    </Button>
+                  )}
+                  {escolher && !destinoSinal && <p className="text-center text-xs text-muted-foreground">Escolha o que fazer com o sinal para continuar.</p>}
+                </div>
+              </>
+            );
+          })()}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={mudandoStatus}>Voltar</AlertDialogCancel>
           </AlertDialogFooter>
@@ -516,6 +691,7 @@ function Page() {
       <AgendaForm open={formOpen} onOpenChange={setFormOpen} editing={editing} dia={dia} horaSugerida={horaSugerida} clienteInicial={clienteInicial} serieInicial={serieInicial} />
       <BloqueioAcoes bloqueio={bloqueioAberto} onClose={() => setBloqueioAberto(null)} agendamentos={semana} />
       <ConcluirForm atendimento={concluir} onClose={() => setConcluir(null)} />
+      <SinalDrawer atendimento={sinalDe} onClose={() => setSinalDe(null)} />
       <AtendimentoForm open={!!editRealizado} onOpenChange={(o) => !o && setEditRealizado(null)} editing={editRealizado} />
     </>
   );
@@ -533,6 +709,9 @@ function CartaoAgendamento({
   onClick: () => void;
 }) {
   const recebedores = a.status === "realizado" ? recebedoresLabel(a.pagamentos, dona) : "";
+  const sinal = a.status === "agendado" ? sinalAtivo(a) : null;
+  const retido = sinalRetido(a);
+  const devolvido = a.status !== "realizado" ? sinalDevolvido(a) : null;
   return (
     <button
       type="button"
@@ -563,13 +742,89 @@ function CartaoAgendamento({
           {recebedores}
         </div>
       )}
-      {bloqueio && (
-        <div className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-500">
-          <Lock className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">No bloqueio · {tituloBloqueio(bloqueio)}</span>
+      {(sinal || retido || devolvido || bloqueio) && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {sinal && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-300 tabular-nums">
+              Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /><span className="sr-only">pago,</span> {brl(sinal.valor)}
+            </span>
+          )}
+          {retido && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-400 tabular-nums">
+              <HandCoins className="size-3 shrink-0" aria-hidden /> Sinal retido {brl(retido.valor)}
+            </span>
+          )}
+          {devolvido && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-700 ring-1 ring-zinc-300">
+              <Undo2 className="size-3 shrink-0" aria-hidden /> Sinal devolvido
+            </span>
+          )}
+          {bloqueio && (
+            <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-500">
+              <Lock className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">No bloqueio · {tituloBloqueio(bloqueio)}</span>
+            </span>
+          )}
         </div>
       )}
     </button>
+  );
+}
+
+/** Sinal no agendamento: pago (com Editar) ou ainda não (Registrar / Cobrar no WhatsApp). */
+function QuadroSinal({
+  a, dona, onRegistrar, onCobrar,
+}: {
+  a: Atendimento;
+  dona: string;
+  onRegistrar: () => void;
+  onCobrar: () => void;
+}) {
+  const s = sinalAtivo(a);
+  if (s) {
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 py-1.5 pl-3 pr-1.5 text-sm text-emerald-900">
+        <BadgeCheck className="size-5 shrink-0" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold tabular-nums">Sinal pago · {brl(s.valor)}</p>
+          <p className="text-xs">
+            {formaLabel(s.forma)} · {s.recebedor === "ana" ? "Ana" : dona} recebeu{s.em ? ` em ${dataBR(s.em).slice(0, 5)}` : ""}
+          </p>
+        </div>
+        <Button variant="ghost" className="h-11 shrink-0 rounded-xl px-3 text-emerald-900" onClick={onRegistrar}>
+          <Pencil /> Editar
+        </Button>
+      </div>
+    );
+  }
+  const devolvido = sinalDevolvido(a);
+  return (
+    <div className="space-y-2 rounded-xl border bg-card p-3">
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        <HandCoins className="size-4 text-primary" aria-hidden /> Sinal
+        {devolvido && (
+          <span className="font-normal text-muted-foreground tabular-nums">
+            · {brl(devolvido.valor)} devolvido em {dataBR(devolvido.em).slice(0, 5)}
+          </span>
+        )}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="outline" className="h-11 rounded-xl px-2 text-sm" onClick={onRegistrar}>Registrar sinal</Button>
+        <Button variant="outline" className="h-11 rounded-xl px-2 text-sm" onClick={onCobrar}>Cobrar no WhatsApp</Button>
+      </div>
+    </div>
+  );
+}
+
+/** "Sinal de R$ 30,00 devolvido em 20/12." (falta ou cancelamento). */
+function NotaSinalDevolvido({ a }: { a: CamposSinal }) {
+  const d = sinalDevolvido(a);
+  if (!d) return null;
+  return (
+    <p className="flex items-center gap-2 rounded-xl bg-muted px-3 py-2.5 text-sm text-muted-foreground tabular-nums">
+      <Undo2 className="size-4 shrink-0" aria-hidden />
+      Sinal de {brl(d.valor)} devolvido em {dataBR(d.em).slice(0, 5)}.
+    </p>
   );
 }
 
@@ -630,8 +885,9 @@ function ConcluirForm({ atendimento, onClose }: { atendimento: Atendimento | nul
     if (!atendimento) return;
     setItens(itensParaForm(atendimento.itens));
     // Agendado ainda não tem partes de verdade (a forma é provisória): começa com Pix no total.
+    // Com sinal, ele já vem como a primeira parte, travada; a Ana só lança o resto.
     const gravadas = atendimento.atendimento_pagamentos.length > 0 ? atendimento.pagamentos : [];
-    setPartes(partesIniciais(gravadas, Number(atendimento.valor_bruto)));
+    setPartes(partesIniciais(gravadas, Number(atendimento.valor_bruto), sinalAtivo(atendimento)));
     setVezes(1);
     setHoraRetorno(horaHM(atendimento.hora) || "09:00");
   }, [atendimento]);
@@ -663,7 +919,12 @@ function ConcluirForm({ atendimento, onClose }: { atendimento: Atendimento | nul
     if (!atendimento) return;
     const v = validarItens(itens);
     if ("erro" in v) return void toast.error(v.erro);
-    const pg = validarPagamentos(partes, somaItens(v.itens).valor);
+    const totalItens = somaItens(v.itens).valor;
+    const sinal = sinalAtivo(atendimento);
+    if (sinal && Math.round(sinal.valor * 100) > Math.round(totalItens * 100)) {
+      return void toast.error(`O sinal (${brl(sinal.valor)}) passa do total (${brl(totalItens)}). Ajuste os serviços ou edite o sinal.`);
+    }
+    const pg = validarPagamentos(partes, totalItens);
     if ("erro" in pg) return void toast.error(pg.erro);
     if (agendarRetorno && !horaRetorno) return void toast.error("Informe a hora do retorno.");
     const primeiraBloqueada = agendarRetorno ? bloqueadasRetorno.get(datasRetorno[0] ?? "") : undefined;
