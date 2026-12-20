@@ -28,6 +28,20 @@ const MESES = [
   "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
+/** "Dezembro" (mês de 1 a 12). */
+export const nomeDoMes = (m: number) => MESES[m - 1] ?? "";
+
+const fmtDiaHora = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: TZ, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+/** "20/12 às 12:50" (fuso do salão) de um instante gravado pelo banco. */
+export const diaHoraDoInstante = (ts: string | null | undefined) => {
+  if (!ts) return "";
+  const parts = fmtDiaHora.formatToParts(new Date(ts));
+  const p = (t: Intl.DateTimeFormatPartTypes) => parts.find((x) => x.type === t)?.value ?? "00";
+  return `${p("day")}/${p("month")} às ${p("hour")}:${p("minute")}`;
+};
+
 export const mesAno = (iso: string) => {
   const [y, m] = iso.split("-");
   return `${MESES[Number(m) - 1]} ${y}`;

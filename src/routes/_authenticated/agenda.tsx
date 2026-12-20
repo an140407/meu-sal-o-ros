@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  BadgeCheck, Ban, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, HandCoins, Lock, MessageCircle, Pencil, Plus,
-  Repeat, RotateCcw, Undo2, UserX,
+  BadgeCheck, Ban, CalendarClock, CalendarDays, CalendarPlus, Check, CheckCheck, ChevronLeft, ChevronRight, Clock, HandCoins, Lock,
+  MessageCircle, Pencil, Plus, Repeat, RotateCcw, Undo2, UserX,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { TablesUpdate } from "@/integrations/supabase/types";
@@ -50,9 +50,10 @@ import {
 } from "@/lib/sinal";
 import { mensagemErro } from "@/lib/erros";
 import {
-  brl, dataBR, diaDoMes, diaPorExtenso, diaSemanaCurto, formaLabel, hojeISO, horaAgora, horaDeMinutos, horaHM,
+  brl, dataBR, diaDoMes, diaHoraDoInstante, diaPorExtenso, diaSemanaCurto, formaLabel, hojeISO, horaAgora, horaDeMinutos, horaHM,
   inicioSemana, mesAno, minutos, somarDias,
 } from "@/lib/format";
+import { estadoConfirmacao, temConfirmacaoNoBanco } from "@/lib/confirmacao";
 import { gradeMes } from "@/lib/agenda";
 import { linkGoogleAgenda, linkWhatsapp, linkWhatsappTexto } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -210,17 +211,51 @@ function Page() {
 
   const abrir = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
 
-  function confirmarWhatsapp(a: Atendimento) {
+  /** Abre o WhatsApp com o lembrete e marca "Lembrete enviado" (a cliente ainda vai responder). */
+  async function confirmarWhatsapp(a: Atendimento) {
     const cliente = clientes.find((c) => c.id === a.cliente_id);
     const url = linkWhatsapp({
       telefone: cliente?.telefone,
       cliente: a.clientes?.nome ?? cliente?.nome ?? "",
-      servico: nomesItens(a.itens),
+      servicos: a.itens.map((i) => i.nome),
       data: a.data,
       hora: a.hora,
+      hoje,
     });
     if (!url) return void toast.error("Cliente sem telefone válido");
+    // Abre antes de gravar: depois de um await o navegador bloqueia a nova aba.
     abrir(url);
+    if (!temConfirmacaoNoBanco(a)) return;
+    // Instante (não "hoje"): o banco guarda timestamptz e a tela mostra no fuso do salão.
+    const { error } = await supabase.from("atendimentos").update({ lembrete_enviado_em: new Date().toISOString() }).eq("id", a.id);
+    if (error) return void toast.error(mensagemErro(error, "Não foi possível marcar o lembrete como enviado."));
+    setAcoes(null);
+    qc.invalidateQueries({ queryKey: ["atendimentos"] });
+    if (estadoConfirmacao(a) !== "confirmado") {
+      toast.success("Lembrete enviado", { description: "Quando ela responder, toque no selo “Lembrete enviado” para marcar Confirmado." });
+    }
+  }
+
+  /** A cliente respondeu: marca (ou desmarca) Confirmado, com Desfazer. */
+  async function marcarConfirmado(a: Atendimento, confirmou: boolean) {
+    const antes = a.confirmado_em ?? null;
+    const { error } = await supabase
+      .from("atendimentos")
+      .update({ confirmado_em: confirmou ? new Date().toISOString() : null })
+      .eq("id", a.id);
+    if (error) return void toast.error(mensagemErro(error, "Não foi possível salvar."));
+    setAcoes(null);
+    qc.invalidateQueries({ queryKey: ["atendimentos"] });
+    toast.success(confirmou ? `${a.clientes?.nome ?? "Cliente"} confirmou ✓✓` : "Confirmação desmarcada", {
+      action: {
+        label: "Desfazer",
+        onClick: async () => {
+          const { error: e } = await supabase.from("atendimentos").update({ confirmado_em: antes }).eq("id", a.id);
+          if (e) return void toast.error("Não foi possível desfazer.");
+          qc.invalidateQueries({ queryKey: ["atendimentos"] });
+        },
+      },
+    });
   }
 
   function cobrarSinal(a: Atendimento) {
@@ -494,6 +529,7 @@ function Page() {
                     hoje={hoje}
                     onClick={() => setAcoes(a)}
                     onSinal={temSinalNoBanco(a) ? () => setSinalDe(a) : null}
+                    onConfirmar={() => void marcarConfirmado(a, true)}
                   />
                 ))}
                 <GradeDoDia
@@ -537,6 +573,7 @@ function Page() {
                       hoje={hoje}
                       onClick={() => setAcoes(l.a)}
                       onSinal={temSinalNoBanco(l.a) ? () => setSinalDe(l.a) : null}
+                      onConfirmar={() => void marcarConfirmado(l.a, true)}
                     />
                   </li>
                 ))}
@@ -586,7 +623,15 @@ function Page() {
                         onCobrar={() => cobrarSinal(acoes)}
                       />
                     )}
-                    <Button size="xl" variant="outline" onClick={() => confirmarWhatsapp(acoes)}><MessageCircle /> Confirmar por WhatsApp</Button>
+                    {temConfirmacaoNoBanco(acoes) ? (
+                      <QuadroConfirmacao
+                        a={acoes}
+                        onEnviar={() => void confirmarWhatsapp(acoes)}
+                        onConfirmar={(sim) => void marcarConfirmado(acoes, sim)}
+                      />
+                    ) : (
+                      <Button size="xl" variant="outline" onClick={() => void confirmarWhatsapp(acoes)}><MessageCircle /> Confirmar por WhatsApp</Button>
+                    )}
                     <Button size="xl" variant="outline" onClick={() => adicionarGoogleAgenda(acoes)}><CalendarPlus /> Adicionar ao Google Agenda</Button>
                     <div className="grid grid-cols-2 gap-3">
                       <Button
@@ -779,7 +824,7 @@ function Page() {
 
 /** Cartão de um agendamento na lista do dia. */
 function CartaoAgendamento({
-  a, membros, dona, bloqueio, hoje, onClick, onSinal,
+  a, membros, dona, bloqueio, hoje, onClick, onSinal, onConfirmar,
 }: {
   a: Atendimento;
   membros: Membro[];
@@ -790,6 +835,8 @@ function CartaoAgendamento({
   onClick: () => void;
   /** Registrar ou editar o sinal direto do cartão; null antes do SQL do sinal. */
   onSinal: (() => void) | null;
+  /** Tocar em "Lembrete enviado" marca que a cliente confirmou. */
+  onConfirmar: () => void;
 }) {
   const recebedores = a.status === "realizado" ? recebedoresLabel(a.pagamentos, dona) : "";
   const sinal = a.status === "agendado" ? sinalAtivo(a) : null;
@@ -798,6 +845,8 @@ function CartaoAgendamento({
   const nome = a.clientes?.nome ?? "—";
   // Linha do sinal embaixo dos serviços: selo pago (toca para editar) ou "Registrar sinal" (de hoje em diante).
   const linhaSinal = !onSinal ? null : sinal ? "pago" : a.status === "agendado" && a.data >= hoje ? "registrar" : null;
+  const confirmacao = estadoConfirmacao(a);
+  const temLinha = !!linhaSinal || !!confirmacao;
   return (
     // O cartão é um bloco com dois botões irmãos (abrir as ações e o sinal): botão dentro de botão não é válido.
     <div
@@ -812,7 +861,7 @@ function CartaoAgendamento({
         onClick={onClick}
         className={cn(
           "cartao-principal w-full rounded-2xl px-4 pt-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          linhaSinal ? "pb-2" : "pb-3",
+          temLinha ? "pb-2" : "pb-3",
         )}
       >
         <div className="flex items-center gap-2">
@@ -861,8 +910,8 @@ function CartaoAgendamento({
           </div>
         )}
       </button>
-      {linhaSinal && (
-        <div className="px-4 pb-3">
+      {temLinha && (
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
           {linhaSinal === "pago" && sinal ? (
             <button
               type="button"
@@ -873,7 +922,7 @@ function CartaoAgendamento({
               Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /> {brl(sinal.valor)} · {formaLabel(sinal.forma)}
               <Pencil className="ml-0.5 size-3 shrink-0 opacity-60" aria-hidden />
             </button>
-          ) : (
+          ) : linhaSinal === "registrar" ? (
             <button
               type="button"
               onClick={onSinal ?? undefined}
@@ -881,6 +930,22 @@ function CartaoAgendamento({
               className="inline-flex h-9 items-center gap-1.5 rounded-full border border-dashed border-primary/60 bg-primary/5 px-3.5 text-sm font-semibold text-primary transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] active:bg-primary/10 motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <HandCoins className="size-4 shrink-0" aria-hidden /> Registrar sinal
+            </button>
+          ) : null}
+          {confirmacao === "confirmado" && (
+            <span className="inline-flex h-8 items-center gap-1 rounded-full bg-violet-50 px-3 text-xs font-semibold text-violet-800 ring-1 ring-violet-300">
+              <CheckCheck className="size-3.5 shrink-0" aria-hidden /> Confirmado
+            </span>
+          )}
+          {confirmacao === "enviado" && (
+            <button
+              type="button"
+              onClick={onConfirmar}
+              aria-label={`Lembrete enviado para ${nome}. Marcar como confirmado`}
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-slate-100 px-3 text-xs font-semibold text-slate-700 ring-1 ring-slate-300 transition-[transform,background-color] duration-150 ease-out active:scale-[0.97] active:bg-slate-200 motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+            >
+              <Clock className="size-3.5 shrink-0" aria-hidden /> Lembrete enviado
+              <CheckCheck className="ml-0.5 size-3.5 shrink-0 opacity-50" aria-hidden />
             </button>
           )}
         </div>
@@ -929,6 +994,50 @@ function QuadroSinal({
       <div className="grid grid-cols-2 gap-2">
         <Button variant="outline" className="h-11 rounded-xl px-2 text-sm" onClick={onRegistrar}>Registrar sinal</Button>
         <Button variant="outline" className="h-11 rounded-xl px-2 text-sm" onClick={onCobrar}>Cobrar no WhatsApp</Button>
+      </div>
+    </div>
+  );
+}
+
+/** Confirmação na gaveta: enviar o lembrete, marcar que a cliente confirmou, reenviar ou desmarcar. */
+function QuadroConfirmacao({
+  a, onEnviar, onConfirmar,
+}: {
+  a: Atendimento;
+  onEnviar: () => void;
+  onConfirmar: (confirmou: boolean) => void;
+}) {
+  const estado = estadoConfirmacao(a);
+  if (!estado) {
+    return (
+      <Button size="xl" variant="outline" onClick={onEnviar}>
+        <MessageCircle /> Confirmar por WhatsApp
+      </Button>
+    );
+  }
+  const confirmado = estado === "confirmado";
+  return (
+    <div className={cn("space-y-2 rounded-xl border p-3", confirmado ? "border-violet-200 bg-violet-50 text-violet-900" : "border-slate-200 bg-slate-50 text-slate-800")}>
+      <p className="flex items-center gap-2 text-sm">
+        {confirmado ? <CheckCheck className="size-4 shrink-0" aria-hidden /> : <Clock className="size-4 shrink-0" aria-hidden />}
+        <span>
+          <span className="font-semibold">{confirmado ? "Confirmado" : "Lembrete enviado"}</span>
+          <span className="tabular-nums"> · {diaHoraDoInstante(confirmado ? a.confirmado_em : a.lembrete_enviado_em)}</span>
+        </span>
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        {confirmado ? (
+          <Button variant="ghost" className="h-11 rounded-xl bg-card text-sm" onClick={() => onConfirmar(false)}>
+            Desmarcar
+          </Button>
+        ) : (
+          <Button className="h-11 rounded-xl text-sm" onClick={() => onConfirmar(true)}>
+            <CheckCheck /> Ela confirmou
+          </Button>
+        )}
+        <Button variant="outline" className="h-11 rounded-xl bg-card text-sm" onClick={onEnviar}>
+          <MessageCircle /> Reenviar
+        </Button>
       </div>
     </div>
   );

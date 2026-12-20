@@ -1,4 +1,4 @@
-import { dataBR, diaSemana, horaDeMinutos, horaHM, minutos, somarDias } from "./format";
+import { diaSemana, hojeISO, horaDeMinutos, horaHM, minutos, nomeDoMes, somarDias } from "./format";
 
 /**
  * Telefone no formato do wa.me (só dígitos, com DDI 55) ou null se inválido.
@@ -36,17 +36,35 @@ export const mensagemRetorno = (nome: string, dias: number) =>
 export const mensagemAniversario = (nome: string) =>
   `Parabéns, ${primeiroNome(nome)}! Desejo um dia lindo para você.`;
 
+/** "Hoje", "Amanhã" ou o dia da semana ("Segunda"). */
+const diaRelativo = (data: string, hoje: string) =>
+  data === hoje ? "Hoje" : data === somarDias(hoje, 1) ? "Amanhã" : diaSemana(data);
+
+/**
+ * Lembrete pedindo confirmação, no modelo que a Ana usa:
+ *
+ *   Olá Claudia, tudo bem? 🤎
+ *   Este é um lembrete para o seu atendimento, dia (Amanhã) 7 de Dezembro às 08:30.
+ *   Serviço: MF- GERAL
+ *   *Posso confirmar?*        (negrito no WhatsApp)
+ *   Obrigada 🫶
+ */
+export function mensagemConfirmacao(a: { cliente: string; servicos: string[]; data: string; hora: string | null; hoje?: string }) {
+  const [, m, d] = a.data.split("-");
+  const quando = `dia (${diaRelativo(a.data, a.hoje ?? hojeISO())}) ${Number(d)} de ${nomeDoMes(Number(m))}${a.hora ? ` às ${horaHM(a.hora)}` : ""}`;
+  const servicos = a.servicos.map((s) => s.trim()).filter(Boolean);
+  return [
+    `Olá ${primeiroNome(a.cliente)}, tudo bem? 🤎`,
+    `Este é um lembrete para o seu atendimento, ${quando}.`,
+    ...(servicos.length > 0 ? [`${servicos.length > 1 ? "Serviços" : "Serviço"}: ${servicos.join(" + ")}`] : []),
+    "*Posso confirmar?*",
+    "Obrigada 🫶",
+  ].join("\n");
+}
+
 /** Link de confirmação por WhatsApp, ou null se a cliente não tem telefone válido. */
-export function linkWhatsapp(a: {
-  telefone: string | null | undefined;
-  cliente: string;
-  servico: string;
-  data: string;
-  hora: string | null;
-}): string | null {
-  const quando = `${diaSemana(a.data).toLowerCase()}, ${dataBR(a.data).slice(0, 5)}${a.hora ? `, às ${horaHM(a.hora)}` : ""}`;
-  const msg = `Oi, ${primeiroNome(a.cliente)}! Passando para confirmar seu horário de ${quando} (${a.servico}). Pode confirmar?`;
-  return linkWhatsappTexto(a.telefone, msg);
+export function linkWhatsapp(a: Parameters<typeof mensagemConfirmacao>[0] & { telefone: string | null | undefined }): string | null {
+  return linkWhatsappTexto(a.telefone, mensagemConfirmacao(a));
 }
 
 /** "YYYY-MM-DD" + minutos desde 00:00 do dia → "YYYYMMDDTHHMMSS" (hora local, sem Z). */

@@ -32,25 +32,26 @@ describe("linkWhatsapp", () => {
   const base = {
     telefone: "(11) 98765-4321",
     cliente: "Maria José D'Ávila",
-    servico: "Manutenção de fibra",
+    servicos: ["Manutenção de fibra"],
     data: "2026-10-05",
     hora: "09:30:00",
+    hoje: "2026-10-04",
   };
 
-  it("monta a mensagem com primeiro nome, dia da semana, data e hora", () => {
+  it("monta o lembrete com primeiro nome, dia relativo, data e hora", () => {
     const url = new URL(linkWhatsapp(base)!);
     expect(url.origin + url.pathname).toBe("https://wa.me/5511987654321");
     expect(url.searchParams.get("text")).toBe(
-      "Oi, Maria! Passando para confirmar seu horário de segunda, 05/10, às 09:30 (Manutenção de fibra). Pode confirmar?",
+      "Olá Maria, tudo bem? 🤎\nEste é um lembrete para o seu atendimento, dia (Amanhã) 5 de Outubro às 09:30.\nServiço: Manutenção de fibra\n*Posso confirmar?*\nObrigada 🫶",
     );
   });
 
-  it("codifica caracteres especiais", () => {
-    const link = linkWhatsapp({ ...base, cliente: "  Ana  ", servico: "Gel & francesinha #2 / 50%?" })!;
+  it("codifica caracteres especiais, quebras de linha e emojis", () => {
+    const link = linkWhatsapp({ ...base, cliente: "  Ana  ", servicos: ["Gel & francesinha #2 / 50%?"] })!;
     const texto = link.split("?text=")[1]!;
-    expect(texto).not.toMatch(/[ &#?/%](?![0-9A-F]{2})/);
-    expect(decodeURIComponent(texto)).toContain("Oi, Ana! ");
-    expect(decodeURIComponent(texto)).toContain("(Gel & francesinha #2 / 50%?)");
+    expect(texto).not.toMatch(/[ &#?/%\n](?![0-9A-F]{2})/);
+    expect(decodeURIComponent(texto)).toContain("Olá Ana, ");
+    expect(decodeURIComponent(texto)).toContain("Serviço: Gel & francesinha #2 / 50%?");
   });
 
   it("retorna null sem telefone válido", () => {
