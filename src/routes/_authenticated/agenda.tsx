@@ -761,7 +761,7 @@ function CartaoAgendamento({
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {sinal && !linhaSinal && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-300 tabular-nums">
-                Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /><span className="sr-only">pago,</span> {brl(sinal.valor)}
+                Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /><span className="sr-only">pago,</span> {brl(sinal.valor)} · {formaLabel(sinal.forma)}
               </span>
             )}
             {retido && (
@@ -789,10 +789,10 @@ function CartaoAgendamento({
             <button
               type="button"
               onClick={onSinal ?? undefined}
-              aria-label={`Sinal de ${nome} pago, ${brl(sinal.valor)}. Editar sinal`}
+              aria-label={`Sinal de ${nome} pago, ${brl(sinal.valor)}, ${formaLabel(sinal.forma)}. Editar sinal`}
               className="inline-flex h-8 items-center gap-1 rounded-full bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-300 transition-[transform,background-color] duration-150 ease-out tabular-nums active:scale-[0.97] active:bg-emerald-100 motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
             >
-              Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /> {brl(sinal.valor)}
+              Sinal <Check className="size-3 shrink-0" strokeWidth={3} aria-hidden /> {brl(sinal.valor)} · {formaLabel(sinal.forma)}
               <Pencil className="ml-0.5 size-3 shrink-0 opacity-60" aria-hidden />
             </button>
           ) : (
