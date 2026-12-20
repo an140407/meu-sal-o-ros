@@ -112,12 +112,14 @@ export type Database = {
       atendimentos: {
         Row: {
           cliente_id: string
+          confirmado_em: string | null
           created_at: string
           data: string
           duracao_min: number
           forma_pagamento: string
           hora: string | null
           id: string
+          lembrete_enviado_em: string | null
           observacoes: string | null
           percentual_ana: number
           serie_id: string | null
@@ -135,12 +137,14 @@ export type Database = {
         }
         Insert: {
           cliente_id: string
+          confirmado_em?: string | null
           created_at?: string
           data?: string
           duracao_min?: number
           forma_pagamento: string
           hora?: string | null
           id?: string
+          lembrete_enviado_em?: string | null
           observacoes?: string | null
           percentual_ana?: number
           serie_id?: string | null
@@ -158,12 +162,14 @@ export type Database = {
         }
         Update: {
           cliente_id?: string
+          confirmado_em?: string | null
           created_at?: string
           data?: string
           duracao_min?: number
           forma_pagamento?: string
           hora?: string | null
           id?: string
+          lembrete_enviado_em?: string | null
           observacoes?: string | null
           percentual_ana?: number
           serie_id?: string | null

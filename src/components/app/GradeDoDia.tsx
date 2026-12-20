@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Lock, Plus } from "lucide-react";
+import { CheckCheck, Lock, Plus } from "lucide-react";
 import type { Atendimento } from "@/lib/data";
 import { diaInteiro, horarioDoBloqueio, tituloBloqueio, type Bloqueio } from "@/lib/bloqueios";
 import { brl, formaLabel, horaAgora, horaDeMinutos, horaHM, minutos } from "@/lib/format";
 import { PX_POR_MIN, duracaoCurta, emColunas, faixaDaGrade, horaDoToque, vaosDesde, vaosLivres, type Faixa } from "@/lib/grade";
 import { nomesItens } from "@/lib/itens";
 import { sinalAtivo } from "@/lib/sinal";
+import { estadoConfirmacao } from "@/lib/confirmacao";
 import { cn } from "@/lib/utils";
 
 const COR: Record<string, string> = {
@@ -163,11 +164,13 @@ function Bloco({
   const intervalo = `${horaHM(a.hora)}–${horaDeMinutos(minutos(a.hora!) + a.duracao_min)}`;
   const servicos = nomesItens(a.itens);
   const sinal = a.status === "agendado" ? sinalAtivo(a) : null;
+  const confirmado = estadoConfirmacao(a) === "confirmado";
+  const iconeConfirmado = confirmado ? <CheckCheck className="mr-0.5 inline size-3.5 -translate-y-px text-violet-700" aria-hidden /> : null;
   return (
     <button
       type="button"
       onClick={() => onAbrir(a)}
-      aria-label={`${intervalo}, ${nome}, ${servicos}, ${a.status === "realizado" ? "realizado" : "agendado"}${sinal ? `, sinal pago ${brl(sinal.valor)}` : ""}`}
+      aria-label={`${intervalo}, ${nome}, ${servicos}, ${a.status === "realizado" ? "realizado" : confirmado ? "confirmado" : "agendado"}${sinal ? `, sinal pago ${brl(sinal.valor)}` : ""}`}
       className={cn(
         "absolute z-10 overflow-hidden rounded-xl border border-l-4 px-2 text-left shadow-sm transition-transform duration-150 ease-out active:scale-[0.98] motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         COR[a.status] ?? COR["agendado"],
@@ -183,18 +186,27 @@ function Bloco({
     >
       {dur < 30 ? (
         <span className="block min-w-0 truncate text-xs">
+          {iconeConfirmado}
           <span className="font-semibold tabular-nums">{horaHM(a.hora)}</span> <span className="font-semibold">{nome}</span> · {servicos}
         </span>
       ) : dur < 50 ? (
         <>
           <span className="block truncate text-xs">
+            {iconeConfirmado}
             <span className="tabular-nums opacity-75">{intervalo}</span> · <span className="font-semibold">{nome}</span>
           </span>
           <span className="block truncate text-xs opacity-75">{servicos}</span>
         </>
       ) : (
         <>
-          <span className="block truncate text-[11px] tabular-nums opacity-75">{intervalo}</span>
+          <span className="flex items-center justify-between gap-1 text-[11px]">
+            <span className="truncate tabular-nums opacity-75">{intervalo}</span>
+            {confirmado && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-violet-700">
+                <CheckCheck className="size-3.5" aria-hidden /> Confirmado
+              </span>
+            )}
+          </span>
           <span className="block truncate text-sm font-semibold">{nome}</span>
           <span className="block truncate text-xs opacity-75">{servicos}</span>
           {dur >= 75 && (
