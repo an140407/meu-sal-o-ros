@@ -536,7 +536,7 @@ function Page() {
                   dia={dia}
                   hoje={hoje}
                   expediente={{ inicio: inicioExp, fim: fimExp }}
-                  atendimentos={doDia.filter((a) => ativo(a) && a.hora)}
+                  atendimentos={doDia.filter((a) => (ativo(a) || a.status === "faltou") && a.hora)}
                   bloqueios={bloqDoDia}
                   onAbrir={setAcoes}
                   onBloqueio={setBloqueioAberto}
