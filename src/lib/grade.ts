@@ -80,3 +80,32 @@ export function vaosDesde(dia: string, hoje: string, agoraMin: number): number {
   if (dia < hoje) return Number.POSITIVE_INFINITY;
   return Math.ceil(agoraMin / 5) * 5;
 }
+
+/** Quanto rende cada hora de um atendimento (valor ÷ duração). */
+export const valorPorHora = (valor: number, minutos: number) => (minutos > 0 ? (valor * 60) / minutos : 0);
+
+/** "R$ 69/h" (sem centavos, para caber no bloco). */
+export const porHoraCurto = (v: number) => `R$ ${Math.round(v).toLocaleString("pt-BR")}/h`;
+
+/** Parte da Ana num atendimento: o líquido (concluído) ou o valor (agendado) vezes o % gravado nele. */
+export function parteDaAna(a: { status: string; valor_bruto: number | string; valor_liquido: number | string; percentual_ana: number | string }) {
+  const base = Number(a.status === "realizado" ? a.valor_liquido : a.valor_bruto) || 0;
+  return (base * (Number(a.percentual_ana) || 0)) / 100;
+}
+
+/**
+ * Resumo do dia na grade: tempo atendendo (encaixes sobrepostos contam uma vez só), valor total e
+ * quanto rendeu cada hora (cheio e parte da Ana).
+ */
+export function resumoDoDia(itens: readonly (Faixa & { valor: number; ana: number })[]) {
+  let minutos = 0;
+  let fimAte = -1;
+  for (const it of [...itens].sort((a, b) => a.inicio - b.inicio)) {
+    const ini = Math.max(it.inicio, fimAte);
+    if (it.fim > ini) minutos += it.fim - ini;
+    fimAte = Math.max(fimAte, it.fim);
+  }
+  const valor = itens.reduce((s, it) => s + it.valor, 0);
+  const ana = itens.reduce((s, it) => s + it.ana, 0);
+  return { minutos, valor, ana, porHora: valorPorHora(valor, minutos), anaPorHora: valorPorHora(ana, minutos) };
+}

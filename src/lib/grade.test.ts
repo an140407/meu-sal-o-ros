@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duracaoCurta, emColunas, faixaDaGrade, horaDoToque, vaosDesde, vaosLivres } from "./grade";
+import { duracaoCurta, emColunas, faixaDaGrade, horaDoToque, parteDaAna, porHoraCurto, resumoDoDia, vaosDesde, vaosLivres, valorPorHora } from "./grade";
 
 const h = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
 const f = (a: string, b: string) => ({ inicio: h(a), fim: h(b) });
@@ -71,5 +71,32 @@ describe("toque e textos", () => {
     expect(vaosDesde("2026-12-21", "2026-12-19", h("10:07"))).toBe(0);
     expect(vaosDesde("2026-12-19", "2026-12-19", h("10:07"))).toBe(h("10:10"));
     expect(vaosDesde("2026-12-18", "2026-12-19", h("10:07"))).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+describe("valor por hora e resumo do dia", () => {
+  it("Raquel: R$ 150 em 130 min = R$ 69/h; parte da Ana (70%) = R$ 48/h", () => {
+    expect(porHoraCurto(valorPorHora(150, 130))).toBe("R$ 69/h");
+    const ana = parteDaAna({ status: "agendado", valor_bruto: 150, valor_liquido: 150, percentual_ana: 70 });
+    expect(ana).toBe(105);
+    expect(porHoraCurto(valorPorHora(ana, 130))).toBe("R$ 48/h");
+    expect(valorPorHora(100, 0)).toBe(0);
+  });
+  it("concluído usa o líquido; agendado, o valor", () => {
+    expect(parteDaAna({ status: "realizado", valor_bruto: 100, valor_liquido: "95.00", percentual_ana: "70" })).toBeCloseTo(66.5);
+  });
+  it("resumo: encaixe sobreposto conta uma vez no tempo, mas os dois valores somam", () => {
+    const r = resumoDoDia([
+      { ...f("08:30", "10:40"), valor: 150, ana: 105 },
+      { ...f("10:40", "10:55"), valor: 15, ana: 10.5 },
+      { ...f("11:00", "14:10"), valor: 200, ana: 140 },
+      { ...f("14:00", "15:00"), valor: 70, ana: 49 },
+    ]);
+    expect(r.minutos).toBe(130 + 15 + 190 + 50);
+    expect(duracaoCurta(r.minutos)).toBe("6h25");
+    expect(r.valor).toBe(435);
+    expect(porHoraCurto(r.porHora)).toBe("R$ 68/h");
+    expect(porHoraCurto(r.anaPorHora)).toBe("R$ 47/h");
+    expect(resumoDoDia([]).minutos).toBe(0);
   });
 });
